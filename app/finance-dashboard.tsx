@@ -400,6 +400,23 @@ export default function FinanceDashboard() {
         )}
       </section>
 
+      <nav className="mobile-nav" aria-label="Navegação principal no celular">
+        {navigation.map(([id, icon, label]) => (
+          <button
+            key={id}
+            className={section === id ? "mobile-nav-item active" : "mobile-nav-item"}
+            aria-current={section === id ? "page" : undefined}
+            onClick={() => {
+              setSection(id);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          >
+            <span aria-hidden="true">{icon}</span>
+            <small>{id === "overview" ? "Início" : id === "fixed" ? "Contas" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : "Investir"}</small>
+          </button>
+        ))}
+      </nav>
+
       {modal && (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setModal(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onMouseDown={(event) => event.stopPropagation()}>

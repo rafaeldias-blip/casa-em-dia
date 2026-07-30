@@ -150,6 +150,7 @@ h2 { font-size:21px; }
 .modal-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:6px; }
 .toast { position:fixed; right:25px; bottom:25px; z-index:70; padding:13px 18px; border-radius:9px; background:var(--ink); color:white; font-size:11px; box-shadow:0 10px 30px rgba(0,0,0,.2); }
 .sync-dot { position:fixed; right:14px; top:14px; width:7px; height:7px; border-radius:50%; background:var(--amber); animation:pulse 1s infinite alternate; }
+.mobile-nav { display:none; }
 @keyframes pulse { to { opacity:.25; } }
 
 .auth-loading { min-height:100vh; display:grid; place-items:center; color:var(--muted); font-size:13px; }
@@ -181,6 +182,8 @@ h2 { font-size:21px; }
   .dashboard-grid,.lower-grid { grid-template-columns:1fr; }
 }
 @media (max-width:760px) {
+  html { scroll-padding-bottom:92px; }
+  body { padding-bottom:78px; }
   .auth-shell { display:block; }
   .auth-brand { min-height:auto; padding:28px 24px; }
   .auth-brand img { width:74px; height:74px; margin-bottom:18px; border-radius:15px; }
@@ -188,38 +191,64 @@ h2 { font-size:21px; }
   .auth-brand>p:not(.eyebrow),.auth-security { display:none; }
   .auth-panel { width:calc(100% - 32px); margin:28px auto; padding:28px 22px; }
   .app-shell { display:block; }
-  .sidebar { position:sticky; top:0; width:100%; height:auto; padding:13px 16px; flex-direction:row; align-items:center; }
+  .sidebar { position:sticky; top:0; width:100%; height:auto; padding:10px 16px; flex-direction:row; align-items:center; z-index:40; box-shadow:0 5px 18px rgba(24,52,46,.08); }
   .brand { padding:0; margin-right:auto; }
   .brand img { width:36px; height:36px; border-radius:9px; }
-  .brand small { display:none; }
-  .sidebar nav { display:flex; }
-  .nav-item { width:38px; height:38px; padding:9px; justify-content:center; font-size:0; }
-  .nav-item:not(.active) { display:none; }
-  .nav-item span { font-size:18px; }
+  .brand strong { font-size:16px; }
+  .brand small { display:block; margin-top:2px; font-size:7px; }
+  .sidebar>nav { display:none; }
   .month-health,.sidebar-colors,.profile { display:none; }
-  .content { padding:24px 16px 40px; }
-  .topbar { align-items:flex-start; gap:20px; }
-  .top-actions { align-items:flex-end; flex-direction:column-reverse; }
-  .primary-button { white-space:nowrap; }
-  h1 { font-size:28px; }
-  .month-switcher span { min-width:100px; }
+  .content { padding:21px 14px 26px; }
+  .topbar { display:block; margin-bottom:18px; }
+  .topbar h1 { font-size:28px; }
+  .top-actions { display:grid; grid-template-columns:1fr 1fr; align-items:stretch; gap:10px; margin-top:16px; }
+  .month-switcher { justify-content:space-between; min-height:46px; }
+  .month-switcher button { min-width:44px; min-height:44px; padding:8px; }
+  .month-switcher span { min-width:0; white-space:nowrap; }
+  .top-actions>.primary-button { min-height:46px; padding:10px 12px; white-space:nowrap; }
   .summary-grid { grid-template-columns:1fr 1fr; }
-  .summary-card { min-height:122px; padding:15px; }
+  .summary-card { min-width:0; min-height:116px; padding:14px; }
   .summary-card>strong { font-size:19px; }
+  .summary-card p { font-size:9px; }
+  .dashboard-grid,.lower-grid { gap:12px; }
+  .card { padding:17px; }
+  .card-heading { gap:10px; }
+  .card-heading h2 { font-size:19px; }
   .donut-area { grid-template-columns:140px 1fr; }
   .donut { width:125px; height:125px; }
   .donut::after { width:80px; height:80px; }
   .investment-cards { grid-template-columns:1fr; }
+  .investment-hero { min-height:220px; padding:25px 20px; }
+  .investment-hero h2 { margin-top:16px; font-size:34px; }
+  .bill-row { min-height:64px; }
+  .check { width:24px; height:24px; }
+  .text-button { min-height:36px; padding:0 4px; }
+  .mobile-nav { position:fixed; inset:auto 0 0; z-index:45; display:grid; grid-template-columns:repeat(5,1fr); padding:7px max(8px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); border-top:1px solid rgba(24,52,46,.12); background:rgba(255,253,248,.96); box-shadow:0 -8px 25px rgba(24,52,46,.09); backdrop-filter:blur(14px); }
+  .mobile-nav-item { min-width:0; min-height:51px; display:grid; place-items:center; align-content:center; gap:3px; border:0; border-radius:10px; padding:5px 2px; background:transparent; color:#6f7c78; cursor:pointer; }
+  .mobile-nav-item span { font-size:18px; line-height:1; }
+  .mobile-nav-item small { max-width:100%; overflow:hidden; font-size:9px; font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
+  .mobile-nav-item.active { color:var(--ink); background:#e5eee8; }
+  .modal-backdrop { align-items:end; padding:0; }
+  .modal { width:100%; max-height:92dvh; padding:22px 18px calc(22px + env(safe-area-inset-bottom)); border-radius:20px 20px 0 0; }
+  .modal-head { position:sticky; top:-22px; z-index:2; margin:-22px -18px 18px; padding:20px 18px 14px; border-bottom:1px solid var(--line); background:var(--card); border-radius:20px 20px 0 0; }
+  .modal input,.modal select { min-height:46px; font-size:16px; }
+  .toggle-label { min-height:44px; }
+  .toggle-label input { width:20px; height:20px; }
+  .modal-actions { position:sticky; bottom:-22px; margin:2px -18px -22px; padding:13px 18px calc(13px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); }
+  .modal-actions button { min-height:45px; }
+  .toast { right:14px; bottom:88px; left:14px; text-align:center; }
 }
 @media (max-width:480px) {
-  .topbar { display:block; }
-  .top-actions { margin-top:16px; flex-direction:row; justify-content:space-between; }
-  .primary-button span { display:none; }
-  .summary-grid { grid-template-columns:1fr; }
+  .top-actions { grid-template-columns:1fr; }
+  .top-actions>.primary-button { width:100%; }
   .donut-area { grid-template-columns:1fr; }
   .donut { margin:auto; }
   .legend { margin-top:8px; }
-  .bill-row { grid-template-columns:22px 1fr auto; }
+  .bill-row { grid-template-columns:24px 1fr auto; gap:9px; }
   .bill-icon { display:none; }
   .form-row { grid-template-columns:1fr; }
+  .projection-total,.trend { max-width:90px; text-align:center; }
+  .bar-chart { height:190px; }
+  .reserve-value strong { font-size:24px; }
+  .reserve-value span { display:block; margin:5px 0 0; }
 }
