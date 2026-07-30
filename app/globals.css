@@ -140,6 +140,14 @@ h2 { font-size:21px; }
 .investment-cards .card h2 { margin:16px 0 8px; font-size:30px; }
 .investment-cards .card>p:not(.eyebrow) { color:var(--muted); font-size:10px; }
 .asset-row { display:flex; justify-content:space-between; margin-top:13px; padding-top:13px; border-top:1px solid var(--line); font-size:11px; }
+.income-sources-card { margin-bottom:15px; }
+.income-source-list { margin-top:10px; }
+.income-source-row { display:grid; grid-template-columns:36px minmax(0,1fr) auto auto; align-items:center; gap:12px; padding:13px 0; border-top:1px solid var(--line); }
+.income-source-icon { width:34px; height:34px; display:grid; place-items:center; border-radius:9px; background:#e8efe7; color:var(--green); font-weight:800; }
+.income-source-row>div:nth-child(2) strong,.income-source-row>div:nth-child(2) span { display:block; }
+.income-source-row>div:nth-child(2) strong { font-size:11px; }
+.income-source-row>div:nth-child(2) span { margin-top:4px; color:var(--muted); font-size:9px; }
+.income-source-row>strong { font-size:12px; }
 .portfolio-card { margin-bottom:15px; }
 .portfolio-count { padding:6px 9px; border-radius:7px; background:#e8efe7; color:var(--green); font-size:9px; font-weight:800; }
 .portfolio-intro { margin:9px 0 0; color:var(--muted); font-size:10px; }
@@ -245,6 +253,8 @@ h2 { font-size:21px; }
   .portfolio-value { grid-column:2; min-width:0; text-align:left; }
   .portfolio-value strong,.portfolio-value span { display:inline; }
   .portfolio-value span { margin-left:7px; }
+  .income-source-row { grid-template-columns:34px minmax(0,1fr) auto; }
+  .income-source-row .bill-actions { grid-column:2 / -1; margin-top:0; }
   .bill-row { min-height:64px; }
   .bill-actions button { min-height:36px; padding:6px 11px; }
   .check { width:24px; height:24px; }
