@@ -104,8 +104,41 @@ export async function PATCH(request: Request) {
     await ensureDatabase();
     const body = (await request.json()) as EntryPayload;
     if (!body.id) return Response.json({ error: "Lançamento inválido." }, { status: 400 });
-    await env.DB.prepare("UPDATE finance_entries SET paid = ? WHERE id = ?")
-      .bind(body.paid ? 1 : 0, body.id)
+    if (body.name !== undefined) {
+      if (!body.name.trim() || !body.kind || !body.month || !Number(body.amount)) {
+        return Response.json({ error: "Preencha nome, tipo, mês e valor." }, { status: 400 });
+      }
+      await env.DB.prepare(
+        `UPDATE finance_entries SET
+        kind = ?, name = ?, category = ?, amount = ?, month = ?, due_day = ?,
+        paid = ?, recurring = ?, installment_current = ?, installment_total = ?
+        WHERE id = ?`
+      )
+        .bind(
+          body.kind, body.name.trim(), body.category?.trim() || "Outros",
+          Number(body.amount), body.month, body.dueDay ?? null, body.paid ? 1 : 0,
+          body.recurring ? 1 : 0, body.installmentCurrent ?? null,
+          body.installmentTotal ?? null, body.id
+        )
+        .run();
+    } else {
+      await env.DB.prepare("UPDATE finance_entries SET paid = ? WHERE id = ?")
+        .bind(body.paid ? 1 : 0, body.id)
+        .run();
+    }
+    return Response.json({ ok: true });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "Erro inesperado" }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    await ensureDatabase();
+    const body = (await request.json()) as EntryPayload;
+    if (!body.id) return Response.json({ error: "Lançamento inválido." }, { status: 400 });
+    await env.DB.prepare("DELETE FROM finance_entries WHERE id = ?")
+      .bind(body.id)
       .run();
     return Response.json({ ok: true });
   } catch (error) {

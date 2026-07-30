@@ -51,6 +51,7 @@ export default function FinanceDashboard() {
   const [month, setMonth] = useState("2026-07");
   const [section, setSection] = useState("overview");
   const [modal, setModal] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState("");
   const [sidebarTheme, setSidebarTheme] = useState("sage");
@@ -194,26 +195,93 @@ export default function FinanceDashboard() {
     }
   }
 
-  async function addEntry(event: FormEvent<HTMLFormElement>) {
+  function openNewEntry() {
+    setEditingEntry(null);
+    setModal(true);
+  }
+
+  function closeEntryModal() {
+    setModal(false);
+    setEditingEntry(null);
+  }
+
+  async function saveEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const payload = {
       kind: String(form.get("kind")), name: String(form.get("name")),
       category: String(form.get("category")),
-      amount: Number(String(form.get("amount")).replace(",", ".")), month,
+      amount: Number(String(form.get("amount")).replace(",", ".")),
+      month: String(form.get("entryMonth") || month),
       dueDay: Number(form.get("dueDay")) || null, recurring: form.get("recurring") === "on",
-      paid: false, installmentCurrent: Number(form.get("installmentCurrent")) || null,
+      paid: form.get("paid") === "on", installmentCurrent: Number(form.get("installmentCurrent")) || null,
       installmentTotal: Number(form.get("installmentTotal")) || null,
     };
+
+    if (editingEntry) {
+      const previous = editingEntry;
+      const updated: Entry = {
+        ...editingEntry,
+        kind: payload.kind as Entry["kind"],
+        name: payload.name,
+        category: payload.category,
+        amount: payload.amount,
+        month: payload.month,
+        due_day: payload.dueDay,
+        paid: payload.paid,
+        recurring: payload.recurring,
+        installment_current: payload.installmentCurrent,
+        installment_total: payload.installmentTotal,
+      };
+      setEntries((all) => all.map((item) => item.id === editingEntry.id ? updated : item));
+      closeEntryModal();
+      setToast("Lançamento atualizado.");
+      setTimeout(() => setToast(""), 2600);
+
+      if (supabase && session && familyId) {
+        const { error } = await supabase
+          .from("couto_dias_finance_entries")
+          .update({
+            kind: payload.kind,
+            name: payload.name,
+            category: payload.category,
+            amount: payload.amount,
+            month: `${payload.month}-01`,
+            due_day: payload.dueDay,
+            paid: payload.paid,
+            recurring: payload.recurring,
+            installment_current: payload.installmentCurrent,
+            installment_total: payload.installmentTotal,
+          })
+          .eq("id", editingEntry.id)
+          .eq("family_id", familyId);
+        if (error) {
+          setEntries((all) => all.map((item) => item.id === previous.id ? previous : item));
+          setToast("A edição não pôde ser salva.");
+        }
+      } else {
+        const response = await fetch("/api/finance", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: editingEntry.id, ...payload }),
+        }).catch(() => null);
+        if (!response?.ok) {
+          setEntries((all) => all.map((item) => item.id === previous.id ? previous : item));
+          setToast("A edição não pôde ser salva.");
+        }
+      }
+      return;
+    }
+
     const tempId = `temp-${Date.now()}`;
     const temp: Entry = {
       id: tempId, kind: payload.kind as Entry["kind"], name: payload.name,
-      category: payload.category, amount: payload.amount, month, due_day: payload.dueDay,
-      paid: false, recurring: payload.recurring, installment_current: payload.installmentCurrent,
+      category: payload.category, amount: payload.amount, month: payload.month, due_day: payload.dueDay,
+      paid: payload.paid, recurring: payload.recurring, installment_current: payload.installmentCurrent,
       installment_total: payload.installmentTotal,
     };
     setEntries((all) => [...all, temp]);
-    setModal(false);
+    closeEntryModal();
     setToast("Novo lançamento adicionado.");
     setTimeout(() => setToast(""), 2600);
     if (supabase && session && familyId) {
@@ -223,9 +291,9 @@ export default function FinanceDashboard() {
         name: payload.name,
         category: payload.category,
         amount: payload.amount,
-        month: `${month}-01`,
+        month: `${payload.month}-01`,
         due_day: payload.dueDay,
-        paid: false,
+        paid: payload.paid,
         recurring: payload.recurring,
         installment_current: payload.installmentCurrent,
         installment_total: payload.installmentTotal,
@@ -242,6 +310,35 @@ export default function FinanceDashboard() {
         body: JSON.stringify(payload),
       }).catch(() => null);
       if (response?.ok) await loadLocalEntries();
+    }
+  }
+
+  async function deleteEntry(entry: Entry) {
+    if (!window.confirm(`Excluir "${entry.name}"? Esta ação não pode ser desfeita.`)) return;
+    setEntries((all) => all.filter((item) => item.id !== entry.id));
+    setToast("Lançamento excluído.");
+    setTimeout(() => setToast(""), 2600);
+
+    if (supabase && session && familyId) {
+      const { error } = await supabase
+        .from("couto_dias_finance_entries")
+        .delete()
+        .eq("id", entry.id)
+        .eq("family_id", familyId);
+      if (error) {
+        setEntries((all) => [...all, entry]);
+        setToast("O lançamento não pôde ser excluído.");
+      }
+    } else {
+      const response = await fetch("/api/finance", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entry.id }),
+      }).catch(() => null);
+      if (!response?.ok) {
+        setEntries((all) => [...all, entry]);
+        setToast("O lançamento não pôde ser excluído.");
+      }
     }
   }
 
@@ -310,7 +407,7 @@ export default function FinanceDashboard() {
               <span>{monthLabel}</span>
               <button aria-label="Próximo mês" onClick={() => changeMonth(1)}>›</button>
             </div>
-            <button className="primary-button" onClick={() => setModal(true)}><span>＋</span>Novo lançamento</button>
+            <button className="primary-button" onClick={openNewEntry}><span>＋</span>Novo lançamento</button>
           </div>
         </header>
 
@@ -359,7 +456,7 @@ export default function FinanceDashboard() {
               <article className="card bills-card">
                 <div className="card-heading">
                   <div><p className="eyebrow">{section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
-                  <button className="text-button" onClick={() => setModal(true)}>Adicionar</button>
+                  <button className="text-button" onClick={openNewEntry}>Adicionar</button>
                 </div>
                 <div className="bill-list">
                   {selectedRows.map((entry) => (
@@ -374,6 +471,13 @@ export default function FinanceDashboard() {
                           {entry.month < month ? <em>Atrasada • acumulada</em> : entry.kind === "installment" ? `Parcela ${entry.installment_current} de ${entry.installment_total}` : entry.due_day ? `Vence dia ${entry.due_day}` : entry.category}
                           {Boolean(entry.recurring) && <small> recorrente</small>}
                         </span>
+                        <div className="bill-actions">
+                          <button onClick={() => {
+                            setEditingEntry(entry);
+                            setModal(true);
+                          }}>Editar</button>
+                          <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
+                        </div>
                       </div>
                       <div className="bill-value"><strong>{money.format(entry.amount)}</strong><span className={Boolean(entry.paid) ? "status paid-status" : "status"}>{Boolean(entry.paid) ? "Pago" : "Pendente"}</span></div>
                     </div>
@@ -418,16 +522,18 @@ export default function FinanceDashboard() {
       </nav>
 
       {modal && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={() => setModal(false)}>
+        <div className="modal-backdrop" role="presentation" onMouseDown={closeEntryModal}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="modal-head"><div><p className="eyebrow">NOVO REGISTRO</p><h2 id="modal-title">Adicionar lançamento</h2></div><button onClick={() => setModal(false)} aria-label="Fechar">×</button></div>
-            <form onSubmit={addEntry}>
-              <label>Tipo<select name="kind" required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
-              <label>Descrição<input name="name" placeholder="Ex.: Energia elétrica" required /></label>
-              <div className="form-row"><label>Categoria<input name="category" placeholder="Casa" required /></label><label>Valor<input name="amount" inputMode="decimal" placeholder="0,00" required /></label></div>
-              <div className="form-row"><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" placeholder="10" /></label><label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" placeholder="12" /></div></label></div>
-              <label className="toggle-label"><input type="checkbox" name="recurring" />Este lançamento se repete todo mês</label>
-              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal(false)}>Cancelar</button><button type="submit" className="primary-button">Salvar lançamento</button></div>
+            <div className="modal-head"><div><p className="eyebrow">{editingEntry ? "EDITAR REGISTRO" : "NOVO REGISTRO"}</p><h2 id="modal-title">{editingEntry ? "Editar lançamento" : "Adicionar lançamento"}</h2></div><button onClick={closeEntryModal} aria-label="Fechar">×</button></div>
+            <form key={editingEntry ? String(editingEntry.id) : "new"} onSubmit={saveEntry}>
+              <label>Tipo<select name="kind" defaultValue={editingEntry?.kind ?? "fixed"} required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
+              <label>Descrição<input name="name" defaultValue={editingEntry?.name ?? ""} placeholder="Ex.: Energia elétrica" required /></label>
+              <div className="form-row"><label>Categoria<input name="category" defaultValue={editingEntry?.category ?? ""} placeholder="Casa" required /></label><label>Valor<input name="amount" inputMode="decimal" defaultValue={editingEntry ? String(editingEntry.amount).replace(".", ",") : ""} placeholder="0,00" required /></label></div>
+              <div className="form-row"><label>Mês<input name="entryMonth" type="month" defaultValue={editingEntry?.month ?? month} required /></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingEntry?.due_day ?? ""} placeholder="10" /></label></div>
+              <label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" defaultValue={editingEntry?.installment_current ?? ""} placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" defaultValue={editingEntry?.installment_total ?? ""} placeholder="12" /></div></label>
+              <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>
+              <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Este lançamento se repete todo mês</label>
+              <div className="modal-actions"><button type="button" className="secondary-button" onClick={closeEntryModal}>Cancelar</button><button type="submit" className="primary-button">{editingEntry ? "Salvar alterações" : "Salvar lançamento"}</button></div>
             </form>
           </div>
         </div>

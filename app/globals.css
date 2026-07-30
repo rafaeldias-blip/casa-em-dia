@@ -106,6 +106,11 @@ h2 { font-size:21px; }
 .bill-name span { margin-top:4px; color:var(--muted); font-size:9px; }
 .bill-name em { color:var(--coral); font-style:normal; font-weight:700; }
 .bill-name small { margin-left:4px; padding:2px 5px; border-radius:4px; background:#e9ece8; font-size:8px; }
+.bill-actions { display:flex; gap:8px; margin-top:8px; }
+.bill-actions button { min-height:28px; border:1px solid var(--line); border-radius:7px; padding:4px 9px; background:white; color:var(--green); cursor:pointer; font-size:9px; font-weight:700; }
+.bill-actions button:hover { border-color:var(--green); background:#edf3ef; }
+.bill-actions .delete-action { color:#b64f3d; }
+.bill-actions .delete-action:hover { border-color:#d88b7e; background:#fff0eb; }
 .bill-value { text-align:right; }
 .bill-value strong,.bill-value span { display:block; }
 .bill-value strong { font-size:11px; }
@@ -221,6 +226,7 @@ h2 { font-size:21px; }
   .investment-hero { min-height:220px; padding:25px 20px; }
   .investment-hero h2 { margin-top:16px; font-size:34px; }
   .bill-row { min-height:64px; }
+  .bill-actions button { min-height:36px; padding:6px 11px; }
   .check { width:24px; height:24px; }
   .text-button { min-height:36px; padding:0 4px; }
   .mobile-nav { position:fixed; inset:auto 0 0; z-index:45; display:grid; grid-template-columns:repeat(5,1fr); padding:7px max(8px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); border-top:1px solid rgba(24,52,46,.12); background:rgba(255,253,248,.96); box-shadow:0 -8px 25px rgba(24,52,46,.09); backdrop-filter:blur(14px); }
