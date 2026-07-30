@@ -1,9 +1,11 @@
 "use client";
 
+import type { Session } from "@supabase/supabase-js";
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { isSupabaseConfigured, supabase } from "../lib/supabase-browser";
 
 type Entry = {
-  id: number;
+  id: number | string;
   kind: "income" | "fixed" | "daily" | "installment" | "investment" | "reserve";
   name: string;
   category: string;
@@ -51,8 +53,12 @@ export default function FinanceDashboard() {
   const [modal, setModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState("");
+  const [sidebarTheme, setSidebarTheme] = useState("sage");
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [familyId, setFamilyId] = useState<string | null>(null);
 
-  async function loadEntries() {
+  async function loadLocalEntries() {
     try {
       const response = await fetch("/api/finance");
       if (response.ok) {
@@ -64,7 +70,74 @@ export default function FinanceDashboard() {
     }
   }
 
-  useEffect(() => { loadEntries(); }, []);
+  async function loadSupabaseEntries() {
+    if (!supabase) return;
+    setLoading(true);
+    const { data: activeFamilyId, error: familyError } = await supabase.rpc("couto_dias_bootstrap_family");
+    if (familyError || !activeFamilyId) {
+      setToast("Não foi possível abrir o espaço protegido da família.");
+      setLoading(false);
+      return;
+    }
+
+    setFamilyId(activeFamilyId);
+    const { data, error } = await supabase
+      .from("couto_dias_finance_entries")
+      .select("id,kind,name,category,amount,month,due_day,paid,recurring,installment_current,installment_total")
+      .eq("family_id", activeFamilyId)
+      .order("month", { ascending: true });
+
+    if (error) {
+      setToast("Não foi possível sincronizar os lançamentos.");
+    } else {
+      setEntries((data ?? []).map((entry) => ({
+        ...entry,
+        amount: Number(entry.amount),
+        month: String(entry.month).slice(0, 7),
+      })) as Entry[]);
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    const savedTheme = window.localStorage.getItem("couto-dias-sidebar-theme");
+    if (savedTheme && ["sage", "sand", "mist"].includes(savedTheme)) {
+      setSidebarTheme(savedTheme);
+    }
+
+    if (!supabase) {
+      void loadLocalEntries();
+      return;
+    }
+
+    void supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthReady(true);
+      if (data.session) void loadSupabaseEntries();
+      else {
+        setEntries([]);
+        setLoading(false);
+      }
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthReady(true);
+      if (nextSession) void loadSupabaseEntries();
+      else {
+        setEntries([]);
+        setFamilyId(null);
+        setLoading(false);
+      }
+    });
+
+    return () => authListener.subscription.unsubscribe();
+  }, []);
+
+  function changeSidebarTheme(theme: string) {
+    setSidebarTheme(theme);
+    window.localStorage.setItem("couto-dias-sidebar-theme", theme);
+  }
 
   const active = useMemo(() => {
     const current = entries.filter((entry) => entry.month === month);
@@ -103,11 +176,22 @@ export default function FinanceDashboard() {
     setEntries((all) => all.map((item) => item.id === entry.id ? { ...item, paid: nextPaid } : item));
     setToast(nextPaid ? "Conta marcada como paga." : "Conta voltou para pendente.");
     setTimeout(() => setToast(""), 2600);
-    await fetch("/api/finance", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: entry.id, paid: nextPaid }),
-    }).catch(() => undefined);
+    if (supabase && session) {
+      const { error } = await supabase
+        .from("couto_dias_finance_entries")
+        .update({ paid: nextPaid })
+        .eq("id", entry.id);
+      if (error) {
+        setEntries((all) => all.map((item) => item.id === entry.id ? { ...item, paid: entry.paid } : item));
+        setToast("A alteração não pôde ser salva.");
+      }
+    } else {
+      await fetch("/api/finance", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entry.id, paid: nextPaid }),
+      }).catch(() => undefined);
+    }
   }
 
   async function addEntry(event: FormEvent<HTMLFormElement>) {
@@ -121,8 +205,9 @@ export default function FinanceDashboard() {
       paid: false, installmentCurrent: Number(form.get("installmentCurrent")) || null,
       installmentTotal: Number(form.get("installmentTotal")) || null,
     };
+    const tempId = `temp-${Date.now()}`;
     const temp: Entry = {
-      id: Date.now(), kind: payload.kind as Entry["kind"], name: payload.name,
+      id: tempId, kind: payload.kind as Entry["kind"], name: payload.name,
       category: payload.category, amount: payload.amount, month, due_day: payload.dueDay,
       paid: false, recurring: payload.recurring, installment_current: payload.installmentCurrent,
       installment_total: payload.installmentTotal,
@@ -131,11 +216,33 @@ export default function FinanceDashboard() {
     setModal(false);
     setToast("Novo lançamento adicionado.");
     setTimeout(() => setToast(""), 2600);
-    const response = await fetch("/api/finance", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).catch(() => null);
-    if (response?.ok) await loadEntries();
+    if (supabase && session && familyId) {
+      const { error } = await supabase.from("couto_dias_finance_entries").insert({
+        family_id: familyId,
+        kind: payload.kind,
+        name: payload.name,
+        category: payload.category,
+        amount: payload.amount,
+        month: `${month}-01`,
+        due_day: payload.dueDay,
+        paid: false,
+        recurring: payload.recurring,
+        installment_current: payload.installmentCurrent,
+        installment_total: payload.installmentTotal,
+      });
+      if (error) {
+        setEntries((all) => all.filter((item) => item.id !== tempId));
+        setToast("O lançamento não pôde ser salvo.");
+      } else {
+        await loadSupabaseEntries();
+      }
+    } else {
+      const response = await fetch("/api/finance", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => null);
+      if (response?.ok) await loadLocalEntries();
+    }
   }
 
   function changeMonth(delta: number) {
@@ -143,10 +250,25 @@ export default function FinanceDashboard() {
     setMonth(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
   }
 
+  async function signOut() {
+    if (supabase) await supabase.auth.signOut();
+  }
+
+  if (isSupabaseConfigured && !authReady) {
+    return <div className="auth-loading">Abrindo o ambiente protegido…</div>;
+  }
+
+  if (isSupabaseConfigured && !session) {
+    return <AuthScreen />;
+  }
+
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-sidebar-theme={sidebarTheme}>
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">C</span><span>Casa em Dia</span></div>
+        <div className="brand">
+          <img src="/brasao-couto-dias.png" alt="Brasão da Família Couto Dias" />
+          <span><strong>Casa em Dia</strong><small>Família Couto Dias</small></span>
+        </div>
         <nav aria-label="Navegação principal">
           {navigation.map(([id, icon, label]) => (
             <button key={id} className={section === id ? "nav-item active" : "nav-item"} onClick={() => setSection(id)}>
@@ -159,10 +281,20 @@ export default function FinanceDashboard() {
           <div className="health-track"><i style={{ width: "72%" }} /></div>
           <p>Você comprometeu 54% da renda. Continue assim.</p>
         </div>
+        <div className="sidebar-colors">
+          <span>Cor do menu</span>
+          <div role="group" aria-label="Escolha a cor do menu lateral">
+            <button className={sidebarTheme === "sage" ? "color-choice active" : "color-choice"} data-color="sage" aria-label="Menu verde sálvia" title="Verde sálvia" onClick={() => changeSidebarTheme("sage")} />
+            <button className={sidebarTheme === "sand" ? "color-choice active" : "color-choice"} data-color="sand" aria-label="Menu areia clara" title="Areia clara" onClick={() => changeSidebarTheme("sand")} />
+            <button className={sidebarTheme === "mist" ? "color-choice active" : "color-choice"} data-color="mist" aria-label="Menu azul névoa" title="Azul névoa" onClick={() => changeSidebarTheme("mist")} />
+          </div>
+        </div>
         <div className="profile">
-          <div className="avatar">RF</div>
-          <div><strong>Minha casa</strong><small>Plano familiar</small></div>
-          <span>•••</span>
+          <div className="avatar">CD</div>
+          <div><strong>Família Couto Dias</strong><small>Ambiente protegido</small></div>
+          {supabase && session
+            ? <button className="signout" aria-label="Sair do ambiente protegido" title="Sair" onClick={() => void signOut()}>Sair</button>
+            : <span>•••</span>}
         </div>
       </aside>
 
@@ -285,6 +417,64 @@ export default function FinanceDashboard() {
       )}
       {toast && <div className="toast">✓ {toast}</div>}
       {loading && <div className="sync-dot" aria-label="Sincronizando" />}
+    </main>
+  );
+}
+
+function AuthScreen() {
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function authenticate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) return;
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email")).trim();
+    const password = String(form.get("password"));
+    setSubmitting(true);
+    setMessage("");
+
+    const { data, error } = mode === "signin"
+      ? await supabase.auth.signInWithPassword({ email, password })
+      : await supabase.auth.signUp({ email, password });
+
+    if (error) {
+      setMessage(error.message === "Invalid login credentials"
+        ? "E-mail ou senha incorretos."
+        : "Não foi possível autenticar. Confira os dados e tente novamente.");
+    } else if (mode === "signup" && !data.session) {
+      setMessage("Cadastro criado. Confirme o e-mail para entrar no espaço da família.");
+    }
+    setSubmitting(false);
+  }
+
+  return (
+    <main className="auth-shell">
+      <section className="auth-brand">
+        <img src="/brasao-couto-dias.png" alt="Brasão da Família Couto Dias" />
+        <p className="eyebrow">CASA EM DIA</p>
+        <h1>Família Couto Dias</h1>
+        <p>Organização hoje. Tranquilidade para o futuro.</p>
+        <div className="auth-security"><span>✓</span><p><strong>Ambiente protegido</strong><br />Seus dados financeiros ficam isolados por família.</p></div>
+      </section>
+      <section className="auth-panel">
+        <div>
+          <p className="eyebrow">ACESSO DA FAMÍLIA</p>
+          <h2>{mode === "signin" ? "Entre na sua casa" : "Crie o acesso protegido"}</h2>
+          <p>{mode === "signin" ? "Use seu e-mail e senha para continuar." : "O primeiro acesso cria o espaço da Família Couto Dias."}</p>
+        </div>
+        <form onSubmit={authenticate}>
+          <label>E-mail<input name="email" type="email" autoComplete="email" placeholder="familia@exemplo.com" required /></label>
+          <label>Senha<input name="password" type="password" minLength={8} autoComplete={mode === "signin" ? "current-password" : "new-password"} placeholder="Mínimo de 8 caracteres" required /></label>
+          <button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Aguarde…" : mode === "signin" ? "Entrar com segurança" : "Criar acesso"}</button>
+        </form>
+        {message && <p className="auth-message" role="status">{message}</p>}
+        <button className="auth-switch" type="button" onClick={() => {
+          setMessage("");
+          setMode(mode === "signin" ? "signup" : "signin");
+        }}>{mode === "signin" ? "Primeiro acesso? Criar conta" : "Já tem acesso? Entrar"}</button>
+      </section>
     </main>
   );
 }

@@ -20,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const baseUrl = `${protocol}://${host}`;
 
   return {
-    title: "Casa em Dia — Finanças da família",
+    title: "Casa em Dia — Família Couto Dias",
     description:
       "Organize as contas da casa, acompanhe parcelamentos, investimentos e planeje os próximos meses.",
     icons: {
@@ -28,16 +28,16 @@ export async function generateMetadata(): Promise<Metadata> {
       shortcut: "/favicon.svg",
     },
     openGraph: {
-      title: "Casa em Dia",
-      description: "Sua casa organizada. Seu futuro planejado.",
-      images: [{ url: `${baseUrl}/og.png`, width: 1792, height: 935, alt: "Casa em Dia — gerenciador financeiro familiar" }],
+      title: "Casa em Dia — Família Couto Dias",
+      description: "Organização hoje. Tranquilidade para o futuro.",
+      images: [{ url: `${baseUrl}/og.png`, width: 1792, height: 935, alt: "Casa em Dia — finanças da Família Couto Dias" }],
       locale: "pt_BR",
       type: "website",
     },
     twitter: {
       card: "summary_large_image",
-      title: "Casa em Dia",
-      description: "Sua casa organizada. Seu futuro planejado.",
+      title: "Casa em Dia — Família Couto Dias",
+      description: "Organização hoje. Tranquilidade para o futuro.",
       images: [`${baseUrl}/og.png`],
     },
   };
