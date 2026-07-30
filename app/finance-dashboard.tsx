@@ -1,0 +1,311 @@
+"use client";
+
+import { FormEvent, useEffect, useMemo, useState } from "react";
+
+type Entry = {
+  id: number;
+  kind: "income" | "fixed" | "daily" | "installment" | "investment" | "reserve";
+  name: string;
+  category: string;
+  amount: number;
+  month: string;
+  due_day: number | null;
+  paid: number | boolean;
+  recurring: number | boolean;
+  installment_current: number | null;
+  installment_total: number | null;
+};
+
+const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+
+const fallbackEntries: Entry[] = [
+  { id: 1, kind: "income", name: "Salário da casa", category: "Renda", amount: 8200, month: "2026-07", due_day: null, paid: 1, recurring: 1, installment_current: null, installment_total: null },
+  { id: 2, kind: "fixed", name: "Financiamento", category: "Moradia", amount: 2100, month: "2026-07", due_day: 10, paid: 1, recurring: 1, installment_current: null, installment_total: null },
+  { id: 3, kind: "fixed", name: "Energia elétrica", category: "Casa", amount: 287.4, month: "2026-07", due_day: 18, paid: 0, recurring: 1, installment_current: null, installment_total: null },
+  { id: 4, kind: "fixed", name: "Internet", category: "Casa", amount: 119.9, month: "2026-07", due_day: 12, paid: 1, recurring: 1, installment_current: null, installment_total: null },
+  { id: 5, kind: "fixed", name: "Água", category: "Casa", amount: 96.3, month: "2026-06", due_day: 15, paid: 0, recurring: 1, installment_current: null, installment_total: null },
+  { id: 6, kind: "fixed", name: "Plano de saúde", category: "Saúde", amount: 684, month: "2026-07", due_day: 8, paid: 1, recurring: 1, installment_current: null, installment_total: null },
+  { id: 7, kind: "installment", name: "Sofá da sala", category: "Casa", amount: 389.9, month: "2026-07", due_day: 22, paid: 0, recurring: 0, installment_current: 4, installment_total: 10 },
+  { id: 8, kind: "installment", name: "Celular", category: "Tecnologia", amount: 249.9, month: "2026-07", due_day: 25, paid: 1, recurring: 0, installment_current: 7, installment_total: 12 },
+  { id: 9, kind: "daily", name: "Supermercado", category: "Alimentação", amount: 486.72, month: "2026-07", due_day: null, paid: 1, recurring: 0, installment_current: null, installment_total: null },
+  { id: 10, kind: "daily", name: "Combustível", category: "Transporte", amount: 240, month: "2026-07", due_day: null, paid: 1, recurring: 0, installment_current: null, installment_total: null },
+  { id: 11, kind: "daily", name: "Farmácia", category: "Saúde", amount: 87.45, month: "2026-07", due_day: null, paid: 1, recurring: 0, installment_current: null, installment_total: null },
+  { id: 12, kind: "daily", name: "Restaurante", category: "Lazer", amount: 138.6, month: "2026-07", due_day: null, paid: 1, recurring: 0, installment_current: null, installment_total: null },
+  { id: 13, kind: "investment", name: "Tesouro Selic", category: "Investimentos", amount: 700, month: "2026-07", due_day: null, paid: 1, recurring: 1, installment_current: null, installment_total: null },
+  { id: 14, kind: "reserve", name: "Reserva de emergência", category: "Reserva", amount: 12400, month: "2026-07", due_day: null, paid: 1, recurring: 0, installment_current: null, installment_total: null },
+];
+
+const navigation = [
+  ["overview", "⌂", "Visão geral"],
+  ["fixed", "▤", "Contas da casa"],
+  ["daily", "◌", "Gastos do dia"],
+  ["installment", "▦", "Parcelamentos"],
+  ["investments", "↗", "Investimentos"],
+] as const;
+
+export default function FinanceDashboard() {
+  const [entries, setEntries] = useState<Entry[]>(fallbackEntries);
+  const [month, setMonth] = useState("2026-07");
+  const [section, setSection] = useState("overview");
+  const [modal, setModal] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState("");
+
+  async function loadEntries() {
+    try {
+      const response = await fetch("/api/finance");
+      if (response.ok) {
+        const data = (await response.json()) as { entries: Entry[] };
+        setEntries(data.entries);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadEntries(); }, []);
+
+  const active = useMemo(() => {
+    const current = entries.filter((entry) => entry.month === month);
+    const overdue = entries.filter((entry) => entry.month < month && !Boolean(entry.paid) && entry.kind !== "reserve");
+    return [...current, ...overdue];
+  }, [entries, month]);
+
+  const totals = useMemo(() => {
+    const income = active.filter((entry) => entry.kind === "income").reduce((sum, entry) => sum + entry.amount, 0);
+    const fixed = active.filter((entry) => entry.kind === "fixed" || entry.kind === "installment").reduce((sum, entry) => sum + entry.amount, 0);
+    const daily = active.filter((entry) => entry.kind === "daily").reduce((sum, entry) => sum + entry.amount, 0);
+    const investments = active.filter((entry) => entry.kind === "investment").reduce((sum, entry) => sum + entry.amount, 0);
+    const pending = active.filter((entry) => !Boolean(entry.paid) && entry.kind !== "income").reduce((sum, entry) => sum + entry.amount, 0);
+    return { income, fixed, daily, investments, pending, balance: income - fixed - daily - investments };
+  }, [active]);
+
+  const selectedRows = section === "fixed"
+    ? active.filter((entry) => entry.kind === "fixed")
+    : section === "daily"
+      ? active.filter((entry) => entry.kind === "daily")
+      : section === "installment"
+        ? active.filter((entry) => entry.kind === "installment")
+        : active.filter((entry) => ["fixed", "installment"].includes(entry.kind));
+
+  const reserve = entries.find((entry) => entry.kind === "reserve")?.amount ?? 0;
+  const monthIndex = Number(month.slice(5)) - 1;
+  const monthLabel = `${monthNames[monthIndex]} ${month.slice(0, 4)}`;
+  const projection = [
+    { label: "Ago", value: 3560 }, { label: "Set", value: 3720 },
+    { label: "Out", value: 3980 }, { label: "Nov", value: 4140 },
+    { label: "Dez", value: 4650 }, { label: "Jan", value: 3870 },
+  ];
+
+  async function togglePaid(entry: Entry) {
+    const nextPaid = !Boolean(entry.paid);
+    setEntries((all) => all.map((item) => item.id === entry.id ? { ...item, paid: nextPaid } : item));
+    setToast(nextPaid ? "Conta marcada como paga." : "Conta voltou para pendente.");
+    setTimeout(() => setToast(""), 2600);
+    await fetch("/api/finance", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: entry.id, paid: nextPaid }),
+    }).catch(() => undefined);
+  }
+
+  async function addEntry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const payload = {
+      kind: String(form.get("kind")), name: String(form.get("name")),
+      category: String(form.get("category")),
+      amount: Number(String(form.get("amount")).replace(",", ".")), month,
+      dueDay: Number(form.get("dueDay")) || null, recurring: form.get("recurring") === "on",
+      paid: false, installmentCurrent: Number(form.get("installmentCurrent")) || null,
+      installmentTotal: Number(form.get("installmentTotal")) || null,
+    };
+    const temp: Entry = {
+      id: Date.now(), kind: payload.kind as Entry["kind"], name: payload.name,
+      category: payload.category, amount: payload.amount, month, due_day: payload.dueDay,
+      paid: false, recurring: payload.recurring, installment_current: payload.installmentCurrent,
+      installment_total: payload.installmentTotal,
+    };
+    setEntries((all) => [...all, temp]);
+    setModal(false);
+    setToast("Novo lançamento adicionado.");
+    setTimeout(() => setToast(""), 2600);
+    const response = await fetch("/api/finance", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => null);
+    if (response?.ok) await loadEntries();
+  }
+
+  function changeMonth(delta: number) {
+    const date = new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + delta, 1);
+    setMonth(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">C</span><span>Casa em Dia</span></div>
+        <nav aria-label="Navegação principal">
+          {navigation.map(([id, icon, label]) => (
+            <button key={id} className={section === id ? "nav-item active" : "nav-item"} onClick={() => setSection(id)}>
+              <span>{icon}</span>{label}
+            </button>
+          ))}
+        </nav>
+        <div className="month-health">
+          <div className="health-head"><span>Saúde do mês</span><strong>Boa</strong></div>
+          <div className="health-track"><i style={{ width: "72%" }} /></div>
+          <p>Você comprometeu 54% da renda. Continue assim.</p>
+        </div>
+        <div className="profile">
+          <div className="avatar">RF</div>
+          <div><strong>Minha casa</strong><small>Plano familiar</small></div>
+          <span>•••</span>
+        </div>
+      </aside>
+
+      <section className="content">
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">FINANÇAS DA FAMÍLIA</p>
+            <h1>{section === "overview" ? "Visão geral" : navigation.find((item) => item[0] === section)?.[2]}</h1>
+          </div>
+          <div className="top-actions">
+            <div className="month-switcher">
+              <button aria-label="Mês anterior" onClick={() => changeMonth(-1)}>‹</button>
+              <span>{monthLabel}</span>
+              <button aria-label="Próximo mês" onClick={() => changeMonth(1)}>›</button>
+            </div>
+            <button className="primary-button" onClick={() => setModal(true)}><span>＋</span>Novo lançamento</button>
+          </div>
+        </header>
+
+        {section === "investments" ? (
+          <InvestmentView reserve={reserve} invested={totals.investments} />
+        ) : (
+          <>
+            <section className="summary-grid" aria-label="Resumo financeiro">
+              <SummaryCard label="Entradas" value={totals.income} note="renda prevista" tone="green" symbol="↙" />
+              <SummaryCard label="Gastos do mês" value={totals.fixed + totals.daily} note={`${Math.round(((totals.fixed + totals.daily) / Math.max(totals.income, 1)) * 100)}% da renda`} tone="blue" symbol="↗" />
+              <SummaryCard label="Contas pendentes" value={totals.pending} note={`${active.filter((entry) => !Boolean(entry.paid) && entry.kind !== "income").length} pagamentos`} tone="red" symbol="!" />
+              <SummaryCard label="Saldo projetado" value={totals.balance} note="ao fim do mês" tone="cream" symbol="≈" />
+            </section>
+
+            {section === "overview" && (
+              <section className="dashboard-grid">
+                <article className="card chart-card">
+                  <div className="card-heading">
+                    <div><p className="eyebrow">FLUXO MENSAL</p><h2>Para onde vai seu dinheiro</h2></div>
+                    <span className="trend">↓ 8,4% vs. junho</span>
+                  </div>
+                  <div className="donut-area">
+                    <div className="donut">
+                      <div><strong>{money.format(totals.fixed + totals.daily + totals.investments)}</strong><span>total previsto</span></div>
+                    </div>
+                    <div className="legend">
+                      <Legend color="#18342e" label="Contas fixas" value={totals.fixed} />
+                      <Legend color="#ecb85c" label="Dia a dia" value={totals.daily} />
+                      <Legend color="#ef7b63" label="Parcelamentos" value={active.filter((e) => e.kind === "installment").reduce((s, e) => s + e.amount, 0)} />
+                      <Legend color="#8aa69f" label="Investimentos" value={totals.investments} />
+                    </div>
+                  </div>
+                </article>
+
+                <article className="card reserve-card">
+                  <div className="card-heading"><div><p className="eyebrow">RESERVA DE EMERGÊNCIA</p><h2>Seu colchão financeiro</h2></div><span className="shield">◇</span></div>
+                  <div className="reserve-value"><strong>{money.format(reserve)}</strong><span>de {money.format(30000)}</span></div>
+                  <div className="reserve-track"><i style={{ width: `${Math.min((reserve / 30000) * 100, 100)}%` }} /></div>
+                  <div className="reserve-foot"><span>41% da meta</span><strong>Faltam {money.format(30000 - reserve)}</strong></div>
+                  <p className="tip">No ritmo atual, sua meta chega em <strong>março de 2028</strong>.</p>
+                </article>
+              </section>
+            )}
+
+            <section className="lower-grid">
+              <article className="card bills-card">
+                <div className="card-heading">
+                  <div><p className="eyebrow">{section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
+                  <button className="text-button" onClick={() => setModal(true)}>Adicionar</button>
+                </div>
+                <div className="bill-list">
+                  {selectedRows.map((entry) => (
+                    <div className={`bill-row ${entry.month < month ? "overdue" : ""}`} key={entry.id}>
+                      <button className={Boolean(entry.paid) ? "check paid" : "check"} aria-label={`Marcar ${entry.name} como ${Boolean(entry.paid) ? "pendente" : "paga"}`} onClick={() => togglePaid(entry)}>
+                        {Boolean(entry.paid) ? "✓" : ""}
+                      </button>
+                      <div className="bill-icon">{entry.kind === "daily" ? "◌" : entry.kind === "installment" ? "▦" : "⌂"}</div>
+                      <div className="bill-name">
+                        <strong>{entry.name}</strong>
+                        <span>
+                          {entry.month < month ? <em>Atrasada • acumulada</em> : entry.kind === "installment" ? `Parcela ${entry.installment_current} de ${entry.installment_total}` : entry.due_day ? `Vence dia ${entry.due_day}` : entry.category}
+                          {Boolean(entry.recurring) && <small> recorrente</small>}
+                        </span>
+                      </div>
+                      <div className="bill-value"><strong>{money.format(entry.amount)}</strong><span className={Boolean(entry.paid) ? "status paid-status" : "status"}>{Boolean(entry.paid) ? "Pago" : "Pendente"}</span></div>
+                    </div>
+                  ))}
+                  {!selectedRows.length && <div className="empty-state">Nenhum lançamento para este período.</div>}
+                </div>
+              </article>
+
+              <article className="card projection-card">
+                <div className="card-heading"><div><p className="eyebrow">PROJEÇÃO</p><h2>Próximos 6 meses</h2></div><span className="projection-total">média {money.format(3987)}</span></div>
+                <div className="bar-chart">
+                  {projection.map((item, index) => (
+                    <div className="bar-item" key={item.label}>
+                      <span>{money.format(item.value).replace(",00", "").replace("R$", "")}</span>
+                      <div className={index === 4 ? "bar peak" : "bar"} style={{ height: `${(item.value / 5000) * 150}px` }} />
+                      <small>{item.label}</small>
+                    </div>
+                  ))}
+                </div>
+                <div className="projection-note"><span>●</span><p><strong>Dezembro pede atenção.</strong><br />Parcelas e despesas sazonais elevam os gastos em 13%.</p></div>
+              </article>
+            </section>
+          </>
+        )}
+      </section>
+
+      {modal && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setModal(false)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head"><div><p className="eyebrow">NOVO REGISTRO</p><h2 id="modal-title">Adicionar lançamento</h2></div><button onClick={() => setModal(false)} aria-label="Fechar">×</button></div>
+            <form onSubmit={addEntry}>
+              <label>Tipo<select name="kind" required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
+              <label>Descrição<input name="name" placeholder="Ex.: Energia elétrica" required /></label>
+              <div className="form-row"><label>Categoria<input name="category" placeholder="Casa" required /></label><label>Valor<input name="amount" inputMode="decimal" placeholder="0,00" required /></label></div>
+              <div className="form-row"><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" placeholder="10" /></label><label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" placeholder="12" /></div></label></div>
+              <label className="toggle-label"><input type="checkbox" name="recurring" />Este lançamento se repete todo mês</label>
+              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal(false)}>Cancelar</button><button type="submit" className="primary-button">Salvar lançamento</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+      {toast && <div className="toast">✓ {toast}</div>}
+      {loading && <div className="sync-dot" aria-label="Sincronizando" />}
+    </main>
+  );
+}
+
+function SummaryCard({ label, value, note, tone, symbol }: { label: string; value: number; note: string; tone: string; symbol: string }) {
+  return <article className={`summary-card ${tone}`}><div className="summary-top"><span>{label}</span><i>{symbol}</i></div><strong>{money.format(value)}</strong><p>{note}</p></article>;
+}
+
+function Legend({ color, label, value }: { color: string; label: string; value: number }) {
+  return <div className="legend-row"><i style={{ background: color }} /><span>{label}</span><strong>{money.format(value)}</strong></div>;
+}
+
+function InvestmentView({ reserve, invested }: { reserve: number; invested: number }) {
+  return <section className="investment-view">
+    <div className="investment-hero">
+      <p className="eyebrow">PATRIMÔNIO EM CONSTRUÇÃO</p><h2>{money.format(reserve + 18450)}</h2><p>Seu patrimônio financeiro cresceu <strong>12,6%</strong> nos últimos 12 meses.</p>
+      <div className="growth-line"><i /><i /><i /><i /><i /><i /><i /></div>
+    </div>
+    <div className="investment-cards">
+      <article className="card"><p className="eyebrow">INVESTIMENTOS</p><h2>{money.format(18450)}</h2><p>Aporte neste mês: <strong>{money.format(invested)}</strong></p><div className="asset-row"><span>Tesouro Selic</span><strong>72%</strong></div><div className="asset-row"><span>Fundos imobiliários</span><strong>28%</strong></div></article>
+      <article className="card"><p className="eyebrow">RESERVA EMERGENCIAL</p><h2>{money.format(reserve)}</h2><p>Meta: {money.format(30000)}</p><div className="reserve-track"><i style={{ width: `${(reserve / 30000) * 100}%` }} /></div><div className="reserve-foot"><span>4,1 meses cobertos</span><strong>Meta: 10 meses</strong></div></article>
+    </div>
+  </section>;
+}
