@@ -20,6 +20,22 @@ type Entry = {
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+const defaultCategories = [
+  "Moradia",
+  "Casa",
+  "Alimentação",
+  "Transporte",
+  "Saúde",
+  "Educação",
+  "Lazer",
+  "Tecnologia",
+  "Assinaturas",
+  "Impostos",
+  "Renda",
+  "Investimentos",
+  "Reserva de emergência",
+  "Outros",
+];
 
 const fallbackEntries: Entry[] = [
   { id: 1, kind: "income", name: "Salário da casa", category: "Renda", amount: 8200, month: "2026-07", due_day: null, paid: 1, recurring: 1, installment_current: null, installment_total: null },
@@ -155,6 +171,14 @@ export default function FinanceDashboard() {
     return { income, fixed, daily, investments, pending, balance: income - fixed - daily - investments };
   }, [active]);
 
+  const categoryOptions = useMemo(
+    () => Array.from(new Set([
+      ...defaultCategories,
+      ...entries.map((entry) => entry.category).filter(Boolean),
+    ])),
+    [entries],
+  );
+
   const selectedRows = section === "fixed"
     ? active.filter((entry) => entry.kind === "fixed")
     : section === "daily"
@@ -163,7 +187,10 @@ export default function FinanceDashboard() {
         ? active.filter((entry) => entry.kind === "installment")
         : active.filter((entry) => ["fixed", "installment"].includes(entry.kind));
 
-  const reserve = entries.find((entry) => entry.kind === "reserve")?.amount ?? 0;
+  const reserve = entries
+    .filter((entry) => entry.kind === "reserve")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const investmentEntries = entries.filter((entry) => entry.kind === "investment");
   const monthIndex = Number(month.slice(5)) - 1;
   const monthLabel = `${monthNames[monthIndex]} ${month.slice(0, 4)}`;
   const projection = [
@@ -412,7 +439,7 @@ export default function FinanceDashboard() {
         </header>
 
         {section === "investments" ? (
-          <InvestmentView reserve={reserve} invested={totals.investments} />
+          <InvestmentView reserve={reserve} entries={investmentEntries} month={month} />
         ) : (
           <>
             <section className="summary-grid" aria-label="Resumo financeiro">
@@ -420,6 +447,7 @@ export default function FinanceDashboard() {
               <SummaryCard label="Gastos do mês" value={totals.fixed + totals.daily} note={`${Math.round(((totals.fixed + totals.daily) / Math.max(totals.income, 1)) * 100)}% da renda`} tone="blue" symbol="↗" />
               <SummaryCard label="Contas pendentes" value={totals.pending} note={`${active.filter((entry) => !Boolean(entry.paid) && entry.kind !== "income").length} pagamentos`} tone="red" symbol="!" />
               <SummaryCard label="Saldo projetado" value={totals.balance} note="ao fim do mês" tone="cream" symbol="≈" />
+              <SummaryCard label="Reserva de emergência" value={reserve} note="patrimônio protegido" tone="sage" symbol="◇" />
             </section>
 
             {section === "overview" && (
@@ -528,7 +556,7 @@ export default function FinanceDashboard() {
             <form key={editingEntry ? String(editingEntry.id) : "new"} onSubmit={saveEntry}>
               <label>Tipo<select name="kind" defaultValue={editingEntry?.kind ?? "fixed"} required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
               <label>Descrição<input name="name" defaultValue={editingEntry?.name ?? ""} placeholder="Ex.: Energia elétrica" required /></label>
-              <div className="form-row"><label>Categoria<input name="category" defaultValue={editingEntry?.category ?? ""} placeholder="Casa" required /></label><label>Valor<input name="amount" inputMode="decimal" defaultValue={editingEntry ? String(editingEntry.amount).replace(".", ",") : ""} placeholder="0,00" required /></label></div>
+              <div className="form-row"><label>Categoria<select name="category" defaultValue={editingEntry?.category ?? "Casa"} required>{categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label>Valor<input name="amount" inputMode="decimal" defaultValue={editingEntry ? String(editingEntry.amount).replace(".", ",") : ""} placeholder="0,00" required /></label></div>
               <div className="form-row"><label>Mês<input name="entryMonth" type="month" defaultValue={editingEntry?.month ?? month} required /></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingEntry?.due_day ?? ""} placeholder="10" /></label></div>
               <label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" defaultValue={editingEntry?.installment_current ?? ""} placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" defaultValue={editingEntry?.installment_total ?? ""} placeholder="12" /></div></label>
               <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>
@@ -610,15 +638,50 @@ function Legend({ color, label, value }: { color: string; label: string; value: 
   return <div className="legend-row"><i style={{ background: color }} /><span>{label}</span><strong>{money.format(value)}</strong></div>;
 }
 
-function InvestmentView({ reserve, invested }: { reserve: number; invested: number }) {
+function InvestmentView({ reserve, entries, month }: { reserve: number; entries: Entry[]; month: string }) {
+  const investedTotal = entries.reduce((sum, entry) => sum + entry.amount, 0);
+  const monthlyInvested = entries
+    .filter((entry) => entry.month === month)
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const assets = Array.from(
+    entries.reduce((grouped, entry) => {
+      const current = grouped.get(entry.name) ?? { name: entry.name, category: entry.category, amount: 0 };
+      current.amount += entry.amount;
+      grouped.set(entry.name, current);
+      return grouped;
+    }, new Map<string, { name: string; category: string; amount: number }>())
+      .values(),
+  ).sort((a, b) => b.amount - a.amount);
+
   return <section className="investment-view">
     <div className="investment-hero">
-      <p className="eyebrow">PATRIMÔNIO EM CONSTRUÇÃO</p><h2>{money.format(reserve + 18450)}</h2><p>Seu patrimônio financeiro cresceu <strong>12,6%</strong> nos últimos 12 meses.</p>
+      <p className="eyebrow">PATRIMÔNIO REGISTRADO</p><h2>{money.format(reserve + investedTotal)}</h2><p>Investimentos e reserva acompanhados em um só lugar.</p>
       <div className="growth-line"><i /><i /><i /><i /><i /><i /><i /></div>
     </div>
     <div className="investment-cards">
-      <article className="card"><p className="eyebrow">INVESTIMENTOS</p><h2>{money.format(18450)}</h2><p>Aporte neste mês: <strong>{money.format(invested)}</strong></p><div className="asset-row"><span>Tesouro Selic</span><strong>72%</strong></div><div className="asset-row"><span>Fundos imobiliários</span><strong>28%</strong></div></article>
-      <article className="card"><p className="eyebrow">RESERVA EMERGENCIAL</p><h2>{money.format(reserve)}</h2><p>Meta: {money.format(30000)}</p><div className="reserve-track"><i style={{ width: `${(reserve / 30000) * 100}%` }} /></div><div className="reserve-foot"><span>4,1 meses cobertos</span><strong>Meta: 10 meses</strong></div></article>
+      <article className="card"><p className="eyebrow">INVESTIMENTOS</p><h2>{money.format(investedTotal)}</h2><p>Aporte neste mês: <strong>{money.format(monthlyInvested)}</strong></p><div className="asset-row"><span>Aplicações registradas</span><strong>{assets.length}</strong></div><div className="asset-row"><span>Participação no patrimônio</span><strong>{Math.round((investedTotal / Math.max(investedTotal + reserve, 1)) * 100)}%</strong></div></article>
+      <article className="card"><p className="eyebrow">RESERVA EMERGENCIAL</p><h2>{money.format(reserve)}</h2><p>Meta: {money.format(30000)}</p><div className="reserve-track"><i style={{ width: `${Math.min((reserve / 30000) * 100, 100)}%` }} /></div><div className="reserve-foot"><span>{Math.round((reserve / 30000) * 100)}% da meta</span><strong>Meta: 10 meses</strong></div></article>
     </div>
+    <article className="card portfolio-card">
+      <div className="card-heading">
+        <div><p className="eyebrow">CARTEIRA</p><h2>Onde você investiu</h2></div>
+        <span className="portfolio-count">{assets.length} {assets.length === 1 ? "aplicação" : "aplicações"}</span>
+      </div>
+      <p className="portfolio-intro">Os valores abaixo representam o total de aportes registrados no gestor.</p>
+      <div className="portfolio-list">
+        {assets.map((asset) => {
+          const share = (asset.amount / Math.max(investedTotal, 1)) * 100;
+          return <div className="portfolio-row" key={asset.name}>
+            <div className="portfolio-icon">↗</div>
+            <div className="portfolio-details">
+              <div><strong>{asset.name}</strong><span>{asset.category}</span></div>
+              <div className="portfolio-track"><i style={{ width: `${share}%` }} /></div>
+            </div>
+            <div className="portfolio-value"><strong>{money.format(asset.amount)}</strong><span>{Math.round(share)}% da carteira</span></div>
+          </div>;
+        })}
+        {!assets.length && <div className="empty-state">Nenhum investimento registrado. Use “Novo lançamento” e selecione o tipo Investimento.</div>}
+      </div>
+    </article>
   </section>;
 }
