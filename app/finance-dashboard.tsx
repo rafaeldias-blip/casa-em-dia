@@ -448,7 +448,7 @@ export default function FinanceDashboard() {
         </header>
 
         {section === "investments" ? (
-          <InvestmentView reserve={reserve} entries={investmentEntries} month={month} />
+          <InvestmentView reserve={reserve} entries={investmentEntries} month={month} onEdit={openEditEntry} onDelete={deleteEntry} />
         ) : (
           <>
             <section className="summary-grid" aria-label="Resumo financeiro">
@@ -529,7 +529,7 @@ export default function FinanceDashboard() {
                         <strong>{entry.name}</strong>
                         <span>
                           {entry.month < month ? <em>Atrasada • acumulada</em> : entry.kind === "installment" ? `Parcela ${entry.installment_current} de ${entry.installment_total}` : entry.due_day ? `Vence dia ${entry.due_day}` : entry.category}
-                          {Boolean(entry.recurring) && <small> recorrente</small>}
+                          {Boolean(entry.recurring) && <small> conta fixa</small>}
                         </span>
                         <div className="bill-actions">
                           <button onClick={() => openEditEntry(entry)}>Editar</button>
@@ -589,7 +589,7 @@ export default function FinanceDashboard() {
               <div className="form-row"><label>Mês<input name="entryMonth" type="month" defaultValue={editingEntry?.month ?? month} required /></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingEntry?.due_day ?? ""} placeholder="10" /></label></div>
               <label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" defaultValue={editingEntry?.installment_current ?? ""} placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" defaultValue={editingEntry?.installment_total ?? ""} placeholder="12" /></div></label>
               <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>
-              <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Este lançamento se repete todo mês</label>
+              <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Marcar como conta fixa mensal</label>
               <div className="modal-actions"><button type="button" className="secondary-button" onClick={closeEntryModal}>Cancelar</button><button type="submit" className="primary-button">{editingEntry ? "Salvar alterações" : "Salvar lançamento"}</button></div>
             </form>
           </div>
@@ -667,7 +667,19 @@ function Legend({ color, label, value }: { color: string; label: string; value: 
   return <div className="legend-row"><i style={{ background: color }} /><span>{label}</span><strong>{money.format(value)}</strong></div>;
 }
 
-function InvestmentView({ reserve, entries, month }: { reserve: number; entries: Entry[]; month: string }) {
+function InvestmentView({
+  reserve,
+  entries,
+  month,
+  onEdit,
+  onDelete,
+}: {
+  reserve: number;
+  entries: Entry[];
+  month: string;
+  onEdit: (entry: Entry) => void;
+  onDelete: (entry: Entry) => Promise<void>;
+}) {
   const investedTotal = entries.reduce((sum, entry) => sum + entry.amount, 0);
   const monthlyInvested = entries
     .filter((entry) => entry.month === month)
@@ -710,6 +722,30 @@ function InvestmentView({ reserve, entries, month }: { reserve: number; entries:
           </div>;
         })}
         {!assets.length && <div className="empty-state">Nenhum investimento registrado. Use “Novo lançamento” e selecione o tipo Investimento.</div>}
+      </div>
+    </article>
+    <article className="card investment-records-card">
+      <div className="card-heading">
+        <div><p className="eyebrow">LANÇAMENTOS</p><h2>Editar investimentos</h2></div>
+        <span className="portfolio-count">{entries.length} {entries.length === 1 ? "registro" : "registros"}</span>
+      </div>
+      <p className="portfolio-intro">Edite ou exclua cada aporte individualmente sem alterar os demais investimentos.</p>
+      <div className="investment-record-list">
+        {[...entries].sort((a, b) => b.month.localeCompare(a.month)).map((entry) => (
+          <div className="investment-record-row" key={entry.id}>
+            <div className="portfolio-icon">↗</div>
+            <div className="investment-record-name">
+              <strong>{entry.name}</strong>
+              <span>{entry.category} • {monthNames[Number(entry.month.slice(5)) - 1]} {entry.month.slice(0, 4)}</span>
+            </div>
+            <strong>{money.format(entry.amount)}</strong>
+            <div className="bill-actions">
+              <button onClick={() => onEdit(entry)}>Editar</button>
+              <button className="delete-action" onClick={() => void onDelete(entry)}>Excluir</button>
+            </div>
+          </div>
+        ))}
+        {!entries.length && <div className="empty-state">Nenhum investimento disponível para editar.</div>}
       </div>
     </article>
   </section>;
