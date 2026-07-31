@@ -278,6 +278,21 @@ export default function FinanceDashboard() {
       installmentCurrent: Number(form.get("installmentCurrent")) || null,
       installmentTotal: Number(form.get("installmentTotal")) || null,
     };
+    const currentMonthAmount = Number(String(form.get("currentMonthAmount") || "").replace(",", ".")) || 0;
+    const currentMonthPayload = editingEntry?.kind === "fixed" && editingEntry.month < month && currentMonthAmount > 0
+      ? {
+          kind: "fixed",
+          name: payload.name,
+          category: payload.category,
+          amount: currentMonthAmount,
+          month,
+          dueDay: payload.dueDay,
+          paid: false,
+          recurring: true,
+          installmentCurrent: null,
+          installmentTotal: null,
+        }
+      : null;
 
     if (payload.kind === "reserve" && payload.category === reserveWithdrawalCategory) {
       const available = editingEntry && isReserveWithdrawal(editingEntry)
@@ -307,7 +322,7 @@ export default function FinanceDashboard() {
       };
       setEntries((all) => all.map((item) => item.id === editingEntry.id ? updated : item));
       closeEntryModal();
-      setToast("Lançamento atualizado.");
+      setToast(currentMonthPayload ? "Conta anterior e valor do mês atual salvos." : "Lançamento atualizado.");
       setTimeout(() => setToast(""), 2600);
 
       if (supabase && session && familyId) {
@@ -330,6 +345,27 @@ export default function FinanceDashboard() {
         if (error) {
           setEntries((all) => all.map((item) => item.id === previous.id ? previous : item));
           setToast("A edição não pôde ser salva.");
+          return;
+        }
+        if (currentMonthPayload) {
+          const { error: currentMonthError } = await supabase.from("couto_dias_finance_entries").insert({
+            family_id: familyId,
+            kind: currentMonthPayload.kind,
+            name: currentMonthPayload.name,
+            category: currentMonthPayload.category,
+            amount: currentMonthPayload.amount,
+            month: `${currentMonthPayload.month}-01`,
+            due_day: currentMonthPayload.dueDay,
+            paid: currentMonthPayload.paid,
+            recurring: currentMonthPayload.recurring,
+            installment_current: currentMonthPayload.installmentCurrent,
+            installment_total: currentMonthPayload.installmentTotal,
+          });
+          if (currentMonthError) {
+            setToast("A conta anterior foi atualizada, mas o valor do mês atual não pôde ser salvo.");
+          } else {
+            await loadSupabaseEntries();
+          }
         }
       } else {
         const response = await fetch("/api/finance", {
@@ -340,6 +376,19 @@ export default function FinanceDashboard() {
         if (!response?.ok) {
           setEntries((all) => all.map((item) => item.id === previous.id ? previous : item));
           setToast("A edição não pôde ser salva.");
+          return;
+        }
+        if (currentMonthPayload) {
+          const currentMonthResponse = await fetch("/api/finance", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(currentMonthPayload),
+          }).catch(() => null);
+          if (!currentMonthResponse?.ok) {
+            setToast("A conta anterior foi atualizada, mas o valor do mês atual não pôde ser salvo.");
+          } else {
+            await loadLocalEntries();
+          }
         }
       }
       return;
@@ -538,7 +587,7 @@ export default function FinanceDashboard() {
                       <div><strong>{entry.name}</strong><span>{entry.category}</span></div>
                       <strong>{money.format(entry.amount)}</strong>
                       <div className="bill-actions">
-                        <button onClick={() => openEditEntry(entry)}>Editar</button>
+                        <button onClick={() => openEditEntry(entry)}>{entry.kind === "fixed" && entry.month < month ? "Editar / mês atual" : "Editar"}</button>
                         <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
                       </div>
                     </div>
@@ -653,6 +702,7 @@ export default function FinanceDashboard() {
               <label>Tipo<select name="kind" defaultValue={editingEntry?.kind ?? newEntryPreset?.kind ?? "fixed"} onChange={(event) => setFormKind(event.target.value as Entry["kind"])} required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
               <label>{formKind === "income" ? "Origem dos fundos" : formKind === "reserve" && formCategory === reserveWithdrawalCategory ? "Motivo da retirada" : formKind === "reserve" ? "Descrição do lançamento" : "Descrição"}<input name="name" defaultValue={editingEntry?.name ?? ""} placeholder={formKind === "income" ? "Ex.: Salário, venda, reembolso ou renda extra" : formKind === "reserve" && formCategory === reserveWithdrawalCategory ? "Ex.: Reparo emergencial ou despesa médica" : formKind === "reserve" ? "Ex.: Aporte mensal na reserva" : "Ex.: Energia elétrica"} required /></label>
               <div className="form-row"><label>Categoria<select name="category" defaultValue={editingEntry?.category ?? newEntryPreset?.category ?? "Casa"} onChange={(event) => setFormCategory(event.target.value)} required>{categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label>Valor<input name="amount" inputMode="decimal" defaultValue={editingEntry ? String(editingEntry.amount).replace(".", ",") : ""} placeholder="0,00" required /></label></div>
+              {editingEntry?.kind === "fixed" && editingEntry.month < month && <label className="current-month-field">Valor do mês atual<input name="currentMonthAmount" inputMode="decimal" placeholder="0,00" /><small>Este valor será criado como uma nova conta no mês atual. A pendência anterior continuará separada.</small></label>}
               <div className="form-row"><label>Mês<input name="entryMonth" type="month" defaultValue={editingEntry?.month ?? month} required /></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingEntry?.due_day ?? ""} placeholder="10" /></label></div>
               <label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" defaultValue={editingEntry?.installment_current ?? ""} placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" defaultValue={editingEntry?.installment_total ?? ""} placeholder="12" /></div></label>
               {!["reserve", "investment"].includes(formKind) && <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>}
