@@ -34,8 +34,14 @@ const defaultCategories = [
   "Renda",
   "Investimentos",
   "Reserva de emergência",
+  "Retirada da reserva",
   "Outros",
 ];
+const reserveWithdrawalCategory = "Retirada da reserva";
+
+function isReserveWithdrawal(entry: Entry) {
+  return entry.kind === "reserve" && entry.category === reserveWithdrawalCategory;
+}
 
 const fallbackEntries: Entry[] = [
   { id: 1, kind: "income", name: "Salário da casa", category: "Renda", amount: 8200, month: "2026-07", due_day: null, paid: 1, recurring: 1, installment_current: null, installment_total: null },
@@ -69,6 +75,8 @@ export default function FinanceDashboard() {
   const [modal, setModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
   const [formKind, setFormKind] = useState<Entry["kind"]>("fixed");
+  const [formCategory, setFormCategory] = useState("Casa");
+  const [newEntryPreset, setNewEntryPreset] = useState<{ kind: Entry["kind"]; category: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState("");
   const [sidebarTheme, setSidebarTheme] = useState("sage");
@@ -188,9 +196,11 @@ export default function FinanceDashboard() {
         ? active.filter((entry) => entry.kind === "installment")
         : active.filter((entry) => ["fixed", "installment"].includes(entry.kind));
 
-  const reserve = entries
-    .filter((entry) => entry.kind === "reserve")
-    .reduce((sum, entry) => sum + entry.amount, 0);
+  const reserveEntries = entries.filter((entry) => entry.kind === "reserve");
+  const reserve = reserveEntries.reduce(
+    (sum, entry) => sum + (isReserveWithdrawal(entry) ? -entry.amount : entry.amount),
+    0,
+  );
   const investmentEntries = entries.filter((entry) => entry.kind === "investment");
   const monthIndex = Number(month.slice(5)) - 1;
   const monthLabel = `${monthNames[monthIndex]} ${month.slice(0, 4)}`;
@@ -226,12 +236,24 @@ export default function FinanceDashboard() {
   function openNewEntry() {
     setEditingEntry(null);
     setFormKind("fixed");
+    setFormCategory("Casa");
+    setNewEntryPreset(null);
+    setModal(true);
+  }
+
+  function openReserveMovement(category: string) {
+    setEditingEntry(null);
+    setFormKind("reserve");
+    setFormCategory(category);
+    setNewEntryPreset({ kind: "reserve", category });
     setModal(true);
   }
 
   function openEditEntry(entry: Entry) {
     setEditingEntry(entry);
     setFormKind(entry.kind);
+    setFormCategory(entry.category);
+    setNewEntryPreset(null);
     setModal(true);
   }
 
@@ -239,6 +261,8 @@ export default function FinanceDashboard() {
     setModal(false);
     setEditingEntry(null);
     setFormKind("fixed");
+    setFormCategory("Casa");
+    setNewEntryPreset(null);
   }
 
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
@@ -250,9 +274,21 @@ export default function FinanceDashboard() {
       amount: Number(String(form.get("amount")).replace(",", ".")),
       month: String(form.get("entryMonth") || month),
       dueDay: Number(form.get("dueDay")) || null, recurring: form.get("recurring") === "on",
-      paid: form.get("paid") === "on", installmentCurrent: Number(form.get("installmentCurrent")) || null,
+      paid: ["reserve", "investment"].includes(String(form.get("kind"))) || form.get("paid") === "on",
+      installmentCurrent: Number(form.get("installmentCurrent")) || null,
       installmentTotal: Number(form.get("installmentTotal")) || null,
     };
+
+    if (payload.kind === "reserve" && payload.category === reserveWithdrawalCategory) {
+      const available = editingEntry && isReserveWithdrawal(editingEntry)
+        ? reserve + editingEntry.amount
+        : reserve;
+      if (payload.amount > available) {
+        setToast(`A retirada não pode ultrapassar ${money.format(available)}.`);
+        setTimeout(() => setToast(""), 3200);
+        return;
+      }
+    }
 
     if (editingEntry) {
       const previous = editingEntry;
@@ -512,6 +548,37 @@ export default function FinanceDashboard() {
               </article>
             )}
 
+            {section === "overview" && (
+              <article className="card reserve-movements-card">
+                <div className="card-heading">
+                  <div><p className="eyebrow">RESERVA DE EMERGÊNCIA</p><h2>Lançamentos da reserva</h2></div>
+                  <div className="reserve-actions">
+                    <button className="secondary-button" onClick={() => openReserveMovement("Reserva de emergência")}>Adicionar valor</button>
+                    <button className="withdraw-button" onClick={() => openReserveMovement(reserveWithdrawalCategory)}>Retirar valor</button>
+                  </div>
+                </div>
+                <p className="portfolio-intro">Acompanhe depósitos e retiradas sem perder o histórico da reserva.</p>
+                <div className="reserve-movement-list">
+                  {[...reserveEntries].sort((a, b) => b.month.localeCompare(a.month)).map((entry) => {
+                    const withdrawal = isReserveWithdrawal(entry);
+                    return <div className="reserve-movement-row" key={entry.id}>
+                      <div className={withdrawal ? "reserve-movement-icon withdrawal" : "reserve-movement-icon"}>{withdrawal ? "−" : "+"}</div>
+                      <div className="reserve-movement-name">
+                        <strong>{entry.name}</strong>
+                        <span>{withdrawal ? "Retirada" : "Depósito"} • {monthNames[Number(entry.month.slice(5)) - 1]} {entry.month.slice(0, 4)}</span>
+                      </div>
+                      <strong className={withdrawal ? "withdrawal-value" : ""}>{withdrawal ? "− " : "+ "}{money.format(entry.amount)}</strong>
+                      <div className="bill-actions">
+                        <button onClick={() => openEditEntry(entry)}>Editar</button>
+                        <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
+                      </div>
+                    </div>;
+                  })}
+                  {!reserveEntries.length && <div className="empty-state">Nenhum lançamento na reserva de emergência.</div>}
+                </div>
+              </article>
+            )}
+
             <section className="lower-grid">
               <article className="card bills-card">
                 <div className="card-heading">
@@ -582,13 +649,13 @@ export default function FinanceDashboard() {
         <div className="modal-backdrop" role="presentation" onMouseDown={closeEntryModal}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onMouseDown={(event) => event.stopPropagation()}>
             <div className="modal-head"><div><p className="eyebrow">{editingEntry ? "EDITAR REGISTRO" : "NOVO REGISTRO"}</p><h2 id="modal-title">{editingEntry ? "Editar lançamento" : "Adicionar lançamento"}</h2></div><button onClick={closeEntryModal} aria-label="Fechar">×</button></div>
-            <form key={editingEntry ? String(editingEntry.id) : "new"} onSubmit={saveEntry}>
-              <label>Tipo<select name="kind" defaultValue={editingEntry?.kind ?? "fixed"} onChange={(event) => setFormKind(event.target.value as Entry["kind"])} required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
-              <label>{formKind === "income" ? "Origem dos fundos" : "Descrição"}<input name="name" defaultValue={editingEntry?.name ?? ""} placeholder={formKind === "income" ? "Ex.: Salário, venda, reembolso ou renda extra" : "Ex.: Energia elétrica"} required /></label>
-              <div className="form-row"><label>Categoria<select name="category" defaultValue={editingEntry?.category ?? "Casa"} required>{categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label>Valor<input name="amount" inputMode="decimal" defaultValue={editingEntry ? String(editingEntry.amount).replace(".", ",") : ""} placeholder="0,00" required /></label></div>
+            <form key={editingEntry ? String(editingEntry.id) : `new-${newEntryPreset?.category ?? "default"}`} onSubmit={saveEntry}>
+              <label>Tipo<select name="kind" defaultValue={editingEntry?.kind ?? newEntryPreset?.kind ?? "fixed"} onChange={(event) => setFormKind(event.target.value as Entry["kind"])} required><option value="fixed">Conta fixa</option><option value="daily">Gasto do dia a dia</option><option value="income">Entrada</option><option value="installment">Compra parcelada</option><option value="investment">Investimento</option><option value="reserve">Reserva emergencial</option></select></label>
+              <label>{formKind === "income" ? "Origem dos fundos" : formKind === "reserve" && formCategory === reserveWithdrawalCategory ? "Motivo da retirada" : formKind === "reserve" ? "Descrição do lançamento" : "Descrição"}<input name="name" defaultValue={editingEntry?.name ?? ""} placeholder={formKind === "income" ? "Ex.: Salário, venda, reembolso ou renda extra" : formKind === "reserve" && formCategory === reserveWithdrawalCategory ? "Ex.: Reparo emergencial ou despesa médica" : formKind === "reserve" ? "Ex.: Aporte mensal na reserva" : "Ex.: Energia elétrica"} required /></label>
+              <div className="form-row"><label>Categoria<select name="category" defaultValue={editingEntry?.category ?? newEntryPreset?.category ?? "Casa"} onChange={(event) => setFormCategory(event.target.value)} required>{categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></label><label>Valor<input name="amount" inputMode="decimal" defaultValue={editingEntry ? String(editingEntry.amount).replace(".", ",") : ""} placeholder="0,00" required /></label></div>
               <div className="form-row"><label>Mês<input name="entryMonth" type="month" defaultValue={editingEntry?.month ?? month} required /></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingEntry?.due_day ?? ""} placeholder="10" /></label></div>
               <label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" defaultValue={editingEntry?.installment_current ?? ""} placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" defaultValue={editingEntry?.installment_total ?? ""} placeholder="12" /></div></label>
-              <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>
+              {!["reserve", "investment"].includes(formKind) && <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>}
               <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Marcar como conta fixa mensal</label>
               <div className="modal-actions"><button type="button" className="secondary-button" onClick={closeEntryModal}>Cancelar</button><button type="submit" className="primary-button">{editingEntry ? "Salvar alterações" : "Salvar lançamento"}</button></div>
             </form>
