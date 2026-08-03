@@ -35,6 +35,7 @@ const defaultCategories = [
   "Investimentos",
   "Reserva de emergência",
   "Retirada da reserva",
+  "Conta Extra",
   "Outros",
 ];
 const reserveWithdrawalCategory = "Retirada da reserva";
@@ -67,6 +68,7 @@ const fallbackEntries: Entry[] = [
 const navigation = [
   ["overview", "⌂", "Visão geral"],
   ["fixed", "▤", "Contas da casa"],
+  ["extra", "+", "Conta Extra"],
   ["daily", "◌", "Gastos do dia"],
   ["installment", "▦", "Parcelamentos"],
   ["investments", "↗", "Investimentos"],
@@ -146,29 +148,27 @@ export default function FinanceDashboard() {
       return;
     }
 
-    void supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthReady(true);
-      if (data.session) void loadSupabaseEntries();
-      else {
-        setEntries([]);
-        setLoading(false);
-      }
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      const authType = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type");
-      if (event === "PASSWORD_RECOVERY" || authType === "invite" || authType === "recovery") {
-        setNeedsPasswordSetup(true);
-      }
+    async function applySession(nextSession: Session | null) {
       setSession(nextSession);
       setAuthReady(true);
-      if (nextSession) void loadSupabaseEntries();
-      else {
+      if (nextSession) {
+        const { data: passwordSetupRequired, error } = await supabase!.rpc("couto_dias_requires_password_setup");
+        const mustCreatePassword = error ? true : Boolean(passwordSetupRequired);
+        setNeedsPasswordSetup(mustCreatePassword);
+        if (!mustCreatePassword) void loadSupabaseEntries();
+      } else {
         setEntries([]);
         setFamilyId(null);
         setLoading(false);
       }
+    }
+
+    void supabase.auth.getSession().then(({ data }) => {
+      void applySession(data.session);
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      void applySession(nextSession);
     });
 
     return () => authListener.subscription.unsubscribe();
@@ -204,6 +204,8 @@ export default function FinanceDashboard() {
 
   const selectedRows = section === "fixed"
     ? active.filter((entry) => entry.kind === "fixed")
+    : section === "extra"
+      ? active.filter((entry) => entry.category === "Conta Extra")
     : section === "daily"
       ? active.filter((entry) => entry.kind === "daily")
       : section === "installment"
@@ -249,9 +251,15 @@ export default function FinanceDashboard() {
 
   function openNewEntry() {
     setEditingEntry(null);
-    setFormKind("fixed");
-    setFormCategory("Casa");
-    setNewEntryPreset(null);
+    if (section === "extra") {
+      setFormKind("fixed");
+      setFormCategory("Conta Extra");
+      setNewEntryPreset({ kind: "fixed", category: "Conta Extra" });
+    } else {
+      setFormKind("fixed");
+      setFormCategory("Casa");
+      setNewEntryPreset(null);
+    }
     setModal(true);
   }
 
@@ -495,7 +503,10 @@ export default function FinanceDashboard() {
   }
 
   if (isSupabaseConfigured && session && needsPasswordSetup) {
-    return <PasswordSetup onComplete={() => setNeedsPasswordSetup(false)} />;
+    return <PasswordSetup onComplete={() => {
+      setNeedsPasswordSetup(false);
+      void loadSupabaseEntries();
+    }} />;
   }
 
   return (
@@ -649,7 +660,7 @@ export default function FinanceDashboard() {
             <section className="lower-grid">
               <article className="card bills-card">
                 <div className="card-heading">
-                  <div><p className="eyebrow">{section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
+                  <div><p className="eyebrow">{section === "extra" ? "CONTAS EXTRAS" : section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "extra" ? "Lançamentos extras" : section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
                   <button className="text-button" onClick={openNewEntry}>Adicionar</button>
                 </div>
                 <div className="bill-list">
@@ -707,7 +718,7 @@ export default function FinanceDashboard() {
             }}
           >
             <span aria-hidden="true">{icon}</span>
-            <small>{id === "overview" ? "Início" : id === "fixed" ? "Contas" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : "Investir"}</small>
+            <small>{id === "overview" ? "Início" : id === "fixed" ? "Contas" : id === "extra" ? "Extras" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : "Investir"}</small>
           </button>
         ))}
       </nav>
@@ -821,6 +832,13 @@ function PasswordSetup({ onComplete }: { onComplete: () => void }) {
     const { error } = await supabase.auth.updateUser({ password });
     if (error) {
       setMessage("Não foi possível salvar a senha. Tente novamente.");
+      setSubmitting(false);
+      return;
+    }
+
+    const { data: stillRequiresPassword, error: verificationError } = await supabase.rpc("couto_dias_requires_password_setup");
+    if (verificationError || stillRequiresPassword) {
+      setMessage("A senha não pôde ser confirmada pelo ambiente seguro.");
       setSubmitting(false);
       return;
     }
