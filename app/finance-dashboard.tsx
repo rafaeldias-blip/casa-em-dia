@@ -38,6 +38,10 @@ const defaultCategories = [
   "Outros",
 ];
 const reserveWithdrawalCategory = "Retirada da reserva";
+const authorizedFamilyEmails = new Set([
+  "rafael.diased@gmail.com",
+  "clarafcr@gmail.com",
+]);
 
 function isReserveWithdrawal(entry: Entry) {
   return entry.kind === "reserve" && entry.category === reserveWithdrawalCategory;
@@ -732,6 +736,12 @@ function AuthScreen() {
     setSubmitting(true);
     setMessage("");
 
+    if (mode === "signup" && !authorizedFamilyEmails.has(email.toLowerCase())) {
+      setMessage("Este e-mail não está autorizado para acessar a Família Couto Dias.");
+      setSubmitting(false);
+      return;
+    }
+
     const { data, error } = mode === "signin"
       ? await supabase.auth.signInWithPassword({ email, password })
       : await supabase.auth.signUp({ email, password });
@@ -759,7 +769,7 @@ function AuthScreen() {
         <div>
           <p className="eyebrow">ACESSO DA FAMÍLIA</p>
           <h2>{mode === "signin" ? "Entre na sua casa" : "Crie o acesso protegido"}</h2>
-          <p>{mode === "signin" ? "Use seu e-mail e senha para continuar." : "O primeiro acesso cria o espaço da Família Couto Dias."}</p>
+          <p>{mode === "signin" ? "Use seu e-mail e senha para continuar." : "Use um dos e-mails autorizados e crie sua própria senha."}</p>
         </div>
         <form onSubmit={authenticate}>
           <label>E-mail<input name="email" type="email" autoComplete="email" placeholder="familia@exemplo.com" required /></label>
