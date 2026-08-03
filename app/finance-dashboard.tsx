@@ -87,6 +87,7 @@ export default function FinanceDashboard() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [familyId, setFamilyId] = useState<string | null>(null);
+  const [needsPasswordSetup, setNeedsPasswordSetup] = useState(false);
 
   async function loadLocalEntries() {
     try {
@@ -130,6 +131,11 @@ export default function FinanceDashboard() {
   }
 
   useEffect(() => {
+    const initialAuthType = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type");
+    if (initialAuthType === "invite" || initialAuthType === "recovery") {
+      setNeedsPasswordSetup(true);
+    }
+
     const savedTheme = window.localStorage.getItem("couto-dias-sidebar-theme");
     if (savedTheme && ["sage", "sand", "mist"].includes(savedTheme)) {
       setSidebarTheme(savedTheme);
@@ -150,7 +156,11 @@ export default function FinanceDashboard() {
       }
     });
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      const authType = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type");
+      if (event === "PASSWORD_RECOVERY" || authType === "invite" || authType === "recovery") {
+        setNeedsPasswordSetup(true);
+      }
       setSession(nextSession);
       setAuthReady(true);
       if (nextSession) void loadSupabaseEntries();
@@ -484,6 +494,10 @@ export default function FinanceDashboard() {
     return <AuthScreen />;
   }
 
+  if (isSupabaseConfigured && session && needsPasswordSetup) {
+    return <PasswordSetup onComplete={() => setNeedsPasswordSetup(false)} />;
+  }
+
   return (
     <main className="app-shell" data-sidebar-theme={sidebarTheme}>
       <aside className="sidebar">
@@ -781,6 +795,59 @@ function AuthScreen() {
           setMessage("");
           setMode(mode === "signin" ? "signup" : "signin");
         }}>{mode === "signin" ? "Primeiro acesso? Criar conta" : "Já tem acesso? Entrar"}</button>
+      </section>
+    </main>
+  );
+}
+
+function PasswordSetup({ onComplete }: { onComplete: () => void }) {
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function savePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) return;
+    const form = new FormData(event.currentTarget);
+    const password = String(form.get("password"));
+    const confirmation = String(form.get("confirmation"));
+
+    if (password !== confirmation) {
+      setMessage("As senhas não são iguais.");
+      return;
+    }
+
+    setSubmitting(true);
+    setMessage("");
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) {
+      setMessage("Não foi possível salvar a senha. Tente novamente.");
+      setSubmitting(false);
+      return;
+    }
+
+    onComplete();
+  }
+
+  return (
+    <main className="auth-shell">
+      <section className="auth-brand">
+        <img src="/brasao-couto-dias.png" alt="Brasão da Família Couto Dias" />
+        <p className="eyebrow">CASA EM DIA</p>
+        <h1>Família Couto Dias</h1>
+        <p>Seu convite foi confirmado com segurança.</p>
+      </section>
+      <section className="auth-panel">
+        <div>
+          <p className="eyebrow">PRIMEIRO ACESSO</p>
+          <h2>Crie sua senha</h2>
+          <p>Defina uma senha pessoal para entrar novamente quando precisar.</p>
+        </div>
+        <form onSubmit={savePassword}>
+          <label>Nova senha<input name="password" type="password" minLength={8} autoComplete="new-password" placeholder="Mínimo de 8 caracteres" required /></label>
+          <label>Confirmar senha<input name="confirmation" type="password" minLength={8} autoComplete="new-password" placeholder="Digite a senha novamente" required /></label>
+          <button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Salvando…" : "Salvar senha e entrar"}</button>
+        </form>
+        {message && <p className="auth-message" role="status">{message}</p>}
       </section>
     </main>
   );
