@@ -1,8 +1,9 @@
 "use client";
 
 import type { Session } from "@supabase/supabase-js";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { isSupabaseConfigured, supabase } from "../lib/supabase-browser";
+import { normalizeStatementText, parseBankStatement, type StatementTransaction } from "../lib/bank-statement";
 
 type Entry = {
   id: number | string;
@@ -16,6 +17,12 @@ type Entry = {
   recurring: number | boolean;
   installment_current: number | null;
   installment_total: number | null;
+};
+
+type ImportReviewRow = StatementTransaction & {
+  reviewId: string;
+  selected: boolean;
+  duplicate: boolean;
 };
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -90,6 +97,11 @@ export default function FinanceDashboard() {
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [familyId, setFamilyId] = useState<string | null>(null);
   const [needsPasswordSetup, setNeedsPasswordSetup] = useState(false);
+  const [importModal, setImportModal] = useState(false);
+  const [importRows, setImportRows] = useState<ImportReviewRow[]>([]);
+  const [importFileName, setImportFileName] = useState("");
+  const [importError, setImportError] = useState("");
+  const [importing, setImporting] = useState(false);
 
   async function loadLocalEntries() {
     try {
@@ -485,6 +497,144 @@ export default function FinanceDashboard() {
     }
   }
 
+  function openStatementImport() {
+    setImportRows([]);
+    setImportFileName("");
+    setImportError("");
+    setImportModal(true);
+  }
+
+  function closeStatementImport() {
+    if (importing) return;
+    setImportModal(false);
+    setImportRows([]);
+    setImportFileName("");
+    setImportError("");
+  }
+
+  async function readStatementFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setImportError("");
+    setImportRows([]);
+    setImportFileName(file.name);
+
+    if (!/\.(csv|ofx)$/i.test(file.name)) {
+      setImportError("Escolha um extrato nos formatos CSV ou OFX.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setImportError("O arquivo é maior que 5 MB. Exporte um período menor e tente novamente.");
+      return;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      let text = new TextDecoder("utf-8").decode(buffer);
+      const replacementCount = (text.match(/�/g) ?? []).length;
+      if (replacementCount > Math.max(2, text.length * 0.002)) {
+        text = new TextDecoder("windows-1252").decode(buffer);
+      }
+      const parsed = parseBankStatement(file.name, text, entries.map((entry) => ({
+        name: entry.name,
+        category: entry.category,
+        kind: entry.kind,
+      })));
+      const reviewed = parsed.map((transaction, index) => {
+        const duplicate = entries.some((entry) => {
+          const sameMonth = entry.month === transaction.date.slice(0, 7);
+          const sameAmount = Math.abs(entry.amount - transaction.amount) < 0.005;
+          const currentName = normalizeStatementText(entry.name);
+          const importedName = normalizeStatementText(transaction.description);
+          const similarName = currentName === importedName
+            || (Math.min(currentName.length, importedName.length) >= 5
+              && (currentName.includes(importedName) || importedName.includes(currentName)));
+          return sameMonth && sameAmount && similarName;
+        });
+        return {
+          ...transaction,
+          reviewId: `${transaction.sourceId}-${transaction.date}-${index}`,
+          selected: !duplicate,
+          duplicate,
+        };
+      });
+      setImportRows(reviewed);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "Não foi possível ler este extrato.");
+    }
+  }
+
+  function updateImportRow(reviewId: string, changes: Partial<ImportReviewRow>) {
+    setImportRows((rows) => rows.map((row) => row.reviewId === reviewId
+      ? { ...row, ...changes, classificationReason: changes.category || changes.kind ? "Classificação ajustada por você" : row.classificationReason }
+      : row));
+  }
+
+  async function approveStatementImport() {
+    const selected = importRows.filter((row) => row.selected);
+    if (!selected.length) {
+      setImportError("Selecione pelo menos uma movimentação para importar.");
+      return;
+    }
+    setImporting(true);
+    setImportError("");
+    const payloads = selected.map((row) => ({
+      kind: row.kind,
+      name: row.description.trim().slice(0, 120),
+      category: row.category,
+      amount: row.amount,
+      month: row.date.slice(0, 7),
+      dueDay: Number(row.date.slice(8, 10)) || null,
+      paid: true,
+      recurring: false,
+      installmentCurrent: null,
+      installmentTotal: null,
+    }));
+
+    try {
+      if (supabase && session && familyId) {
+        const { error } = await supabase.from("couto_dias_finance_entries").insert(payloads.map((payload) => ({
+          family_id: familyId,
+          kind: payload.kind,
+          name: payload.name,
+          category: payload.category,
+          amount: payload.amount,
+          month: `${payload.month}-01`,
+          due_day: payload.dueDay,
+          paid: payload.paid,
+          recurring: payload.recurring,
+          installment_current: null,
+          installment_total: null,
+        })));
+        if (error) throw error;
+        await loadSupabaseEntries();
+      } else {
+        const response = await fetch("/api/finance", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ entries: payloads }),
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => null) as { error?: string } | null;
+          throw new Error(result?.error || "A importação não pôde ser salva.");
+        }
+        await loadLocalEntries();
+      }
+
+      const latestMonth = selected.map((row) => row.date.slice(0, 7)).sort().at(-1);
+      if (latestMonth) setMonth(latestMonth);
+      setImportModal(false);
+      setImportRows([]);
+      setImportFileName("");
+      setToast(`${selected.length} ${selected.length === 1 ? "movimentação importada" : "movimentações importadas"} com sucesso.`);
+      setTimeout(() => setToast(""), 3200);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "A importação não pôde ser concluída.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   function changeMonth(delta: number) {
     const date = new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + delta, 1);
     setMonth(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
@@ -557,6 +707,7 @@ export default function FinanceDashboard() {
               <span>{monthLabel}</span>
               <button aria-label="Próximo mês" onClick={() => changeMonth(1)}>›</button>
             </div>
+            <button className="secondary-button import-button" onClick={openStatementImport}><span>⇩</span>Importar extrato</button>
             <button className="primary-button" onClick={openNewEntry}><span>＋</span>Novo lançamento</button>
           </div>
         </header>
@@ -738,6 +889,63 @@ export default function FinanceDashboard() {
               <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Marcar como conta fixa mensal</label>
               <div className="modal-actions"><button type="button" className="secondary-button" onClick={closeEntryModal}>Cancelar</button><button type="submit" className="primary-button">{editingEntry ? "Salvar alterações" : "Salvar lançamento"}</button></div>
             </form>
+          </div>
+        </div>
+      )}
+      {importModal && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={closeStatementImport}>
+          <div className="modal statement-modal" role="dialog" aria-modal="true" aria-labelledby="statement-modal-title" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div><p className="eyebrow">IMPORTAÇÃO INTELIGENTE</p><h2 id="statement-modal-title">Revisar extrato bancário</h2><p className="modal-subtitle">O arquivo é lido no seu aparelho. Nada será salvo antes da sua confirmação.</p></div>
+              <button onClick={closeStatementImport} aria-label="Fechar">×</button>
+            </div>
+
+            <label className={importFileName ? "statement-upload has-file" : "statement-upload"}>
+              <input type="file" accept=".csv,.ofx,text/csv,application/x-ofx" onChange={(event) => void readStatementFile(event)} />
+              <span className="statement-upload-icon">⇩</span>
+              <span><strong>{importFileName || "Escolher extrato do banco"}</strong><small>{importFileName ? "Clique para trocar o arquivo" : "Formatos CSV ou OFX · até 5 MB"}</small></span>
+            </label>
+
+            {importError && <div className="import-error" role="alert">{importError}</div>}
+
+            {importRows.length > 0 && (() => {
+              const selectedRows = importRows.filter((row) => row.selected);
+              const totalIncome = selectedRows.filter((row) => row.kind === "income").reduce((sum, row) => sum + row.amount, 0);
+              const totalExpense = selectedRows.filter((row) => row.kind !== "income").reduce((sum, row) => sum + row.amount, 0);
+              const allSelected = importRows.every((row) => row.selected);
+              return <>
+                <div className="import-summary">
+                  <div><span>Encontradas</span><strong>{importRows.length}</strong></div>
+                  <div className="import-income"><span>Entradas selecionadas</span><strong>{money.format(totalIncome)}</strong></div>
+                  <div className="import-expense"><span>Saídas selecionadas</span><strong>{money.format(totalExpense)}</strong></div>
+                  <button className="text-button" onClick={() => setImportRows((rows) => rows.map((row) => ({ ...row, selected: !allSelected })))}>{allSelected ? "Desmarcar todas" : "Selecionar todas"}</button>
+                </div>
+
+                <div className="statement-review" role="region" aria-label="Movimentações encontradas" tabIndex={0}>
+                  <table>
+                    <thead><tr><th aria-label="Importar" /><th>Data e descrição</th><th>Tipo</th><th>Categoria sugerida</th><th>Valor</th></tr></thead>
+                    <tbody>
+                      {importRows.map((row) => (
+                        <tr key={row.reviewId} className={!row.selected ? "not-selected" : row.duplicate ? "possible-duplicate" : ""}>
+                          <td><input type="checkbox" checked={row.selected} onChange={(event) => updateImportRow(row.reviewId, { selected: event.target.checked })} aria-label={`Importar ${row.description}`} /></td>
+                          <td>
+                            <time dateTime={row.date}>{row.date.split("-").reverse().join("/")}</time>
+                            <input className="description-input" value={row.description} maxLength={120} onChange={(event) => updateImportRow(row.reviewId, { description: event.target.value })} aria-label="Descrição da movimentação" />
+                            <span className={`confidence ${row.duplicate ? "duplicate" : row.confidence}`} title={row.classificationReason}>{row.duplicate ? "Possível duplicado" : row.confidence === "high" ? "Boa sugestão" : row.confidence === "medium" ? "Verifique" : "Precisa revisar"}</span>
+                          </td>
+                          <td><select value={row.kind} onChange={(event) => updateImportRow(row.reviewId, { kind: event.target.value as Entry["kind"], direction: event.target.value === "income" ? "income" : "expense" })} aria-label="Tipo da movimentação"><option value="income">Entrada</option><option value="daily">Gasto do dia</option><option value="fixed">Conta fixa</option><option value="investment">Investimento</option><option value="reserve">Reserva</option></select></td>
+                          <td><select value={row.category} onChange={(event) => updateImportRow(row.reviewId, { category: event.target.value, confidence: "high" })} aria-label="Categoria da movimentação">{categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></td>
+                          <td className={row.kind === "income" ? "amount-income" : "amount-expense"}><strong>{row.kind === "income" ? "+" : "−"} {money.format(row.amount)}</strong></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="import-footnote"><span>✓</span><p>As sugestões corrigidas por você passam a fazer parte do histórico e ajudam nas próximas classificações.</p></div>
+                <div className="modal-actions statement-actions"><button type="button" className="secondary-button" onClick={closeStatementImport} disabled={importing}>Cancelar</button><button type="button" className="primary-button" onClick={() => void approveStatementImport()} disabled={importing || !selectedRows.length}>{importing ? "Salvando…" : `Confirmar ${selectedRows.length} ${selectedRows.length === 1 ? "lançamento" : "lançamentos"}`}</button></div>
+              </>;
+            })()}
           </div>
         </div>
       )}

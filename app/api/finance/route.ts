@@ -12,6 +12,7 @@ type EntryPayload = {
   recurring?: boolean;
   installmentCurrent?: number | null;
   installmentTotal?: number | null;
+  entries?: EntryPayload[];
 };
 
 const seeds = [
@@ -79,21 +80,25 @@ export async function POST(request: Request) {
   try {
     await ensureDatabase();
     const body = (await request.json()) as EntryPayload;
-    if (!body.name?.trim() || !body.kind || !body.month || !Number(body.amount)) {
-      return Response.json({ error: "Preencha nome, tipo, mês e valor." }, { status: 400 });
+    const entries = body.entries ?? [body];
+    if (!entries.length || entries.length > 500) {
+      return Response.json({ error: "Envie de 1 a 500 lançamentos por vez." }, { status: 400 });
     }
-    const result = await env.DB.prepare(
+    if (entries.some((entry) => !entry.name?.trim() || !entry.kind || !entry.month || !Number(entry.amount))) {
+      return Response.json({ error: "Preencha nome, tipo, mês e valor em todos os lançamentos." }, { status: 400 });
+    }
+
+    const statements = entries.map((entry) => env.DB.prepare(
       `INSERT INTO finance_entries
       (kind, name, category, amount, month, due_day, paid, recurring, installment_current, installment_total)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
-        body.kind, body.name.trim(), body.category?.trim() || "Outros",
-        Number(body.amount), body.month, body.dueDay ?? null, body.paid ? 1 : 0,
-        body.recurring ? 1 : 0, body.installmentCurrent ?? null, body.installmentTotal ?? null
-      )
-      .run();
-    return Response.json({ id: result.meta.last_row_id }, { status: 201 });
+    ).bind(
+      entry.kind, entry.name!.trim(), entry.category?.trim() || "Outros",
+      Number(entry.amount), entry.month, entry.dueDay ?? null, entry.paid ? 1 : 0,
+      entry.recurring ? 1 : 0, entry.installmentCurrent ?? null, entry.installmentTotal ?? null
+    ));
+    const results = await env.DB.batch(statements);
+    return Response.json({ inserted: results.length }, { status: 201 });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Erro inesperado" }, { status: 500 });
   }
