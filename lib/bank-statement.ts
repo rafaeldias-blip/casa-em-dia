@@ -41,9 +41,9 @@ const categoryRules: Array<{
   kind?: FinanceKind;
   terms: string[];
 }> = [
-  { category: "Alimentação", terms: ["supermercado", "mercado", "atacadao", "assai", "carrefour", "pao de acucar", "ifood", "restaurante", "lanchonete", "padaria", "delivery", "refeicao"] },
-  { category: "Transporte", terms: ["posto ", "combustivel", "gasolina", "uber", "99app", "99 app", "taxi", "estacionamento", "pedagio", "sem parar", "metro", "passagem"] },
-  { category: "Saúde", terms: ["farmacia", "drogaria", "hospital", "clinica", "laboratorio", "consulta", "plano de saude", "odont", "medic"] },
+  { category: "Alimentação", terms: ["supermercado", "mercado", "atacadao", "atacarejo", "hortifruti", "assai", "carrefour", "pao de acucar", "ifood", "99 food", "restaurante", "lanchonete", "padaria", "delivery", "refeicao", "temaki"] },
+  { category: "Transporte", terms: ["posto ", "combustivel", "gasolina", "petrocal", "uber", "99app", "99 app", "99 tecnologia", "taxi", "parking", "allpark", "estacionamento", "pedagio", "sem parar", "metro", "passagem"] },
+  { category: "Saúde", terms: ["farmacia", "farma", "drogaria", "drogasil", "hospital", "hapvida", "clinica", "laboratorio", "consulta", "plano de saude", "odont", "medic"] },
   { category: "Moradia", kind: "fixed", terms: ["aluguel", "financiamento", "condominio", "prestacao imovel"] },
   { category: "Casa", kind: "fixed", terms: ["energia", "eletricidade", "enel", "equatorial", "neoenergia", "agua", "saneamento", "internet", "telefonia", "claro", "vivo", "tim ", "oi fibra", "gas encanado"] },
   { category: "Educação", terms: ["escola", "colegio", "faculdade", "universidade", "curso", "livraria", "mensalidade escolar"] },

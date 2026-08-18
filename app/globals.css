@@ -213,6 +213,15 @@ h2 { font-size:21px; }
 .statement-upload strong { font-size:12px; }
 .statement-upload small { margin-top:5px; color:var(--muted); font-size:10px; font-weight:500; }
 .import-error { margin-top:12px; padding:11px 13px; border:1px solid #efc2b8; border-radius:9px; background:#fff0eb; color:#9b3f30; font-size:11px; line-height:1.45; }
+.pdf-password-panel { margin-top:12px; padding:15px; border:1px solid #d9cfad; border-radius:11px; background:#faf6e8; }
+.pdf-password-panel>div:first-child { display:flex; align-items:flex-start; gap:10px; }
+.pdf-lock { width:24px; height:24px; display:grid; place-items:center; flex:0 0 auto; border-radius:50%; background:var(--amber); color:var(--ink); font-size:7px; }
+.pdf-password-panel strong { display:block; font-size:12px; }
+.pdf-password-panel p { margin:4px 0 0; color:var(--muted); font-size:10px; line-height:1.45; }
+.pdf-password-action { display:grid; grid-template-columns:1fr auto; align-items:end; gap:10px; }
+.pdf-password-action label { margin:0; }
+.pdf-password-action input { min-height:42px; background:white; }
+.pdf-password-action .primary-button { min-height:42px; white-space:nowrap; }
 .import-summary { display:grid; grid-template-columns:auto 1fr 1fr auto; align-items:center; gap:12px; margin-top:16px; padding:13px 15px; border:1px solid var(--line); border-radius:11px; background:#f6f3eb; }
 .import-summary>div { min-width:120px; }
 .import-summary span,.import-summary strong { display:block; }
@@ -346,6 +355,8 @@ h2 { font-size:21px; }
   .statement-modal { padding:22px 16px calc(22px + env(safe-area-inset-bottom)); }
   .statement-upload { min-height:82px; }
   .import-summary { grid-template-columns:1fr 1fr; }
+  .pdf-password-action { grid-template-columns:1fr; }
+  .pdf-password-action .primary-button { min-height:46px; }
   .import-summary>div { min-width:0; }
   .import-summary>div:first-child,.import-summary .text-button { grid-column:1 / -1; }
   .statement-review { max-height:none; overflow:visible; border:0; background:transparent; }

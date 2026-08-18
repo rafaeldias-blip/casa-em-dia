@@ -4,6 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { isSupabaseConfigured, supabase } from "../lib/supabase-browser";
 import { normalizeStatementText, parseBankStatement, type StatementTransaction } from "../lib/bank-statement";
+import { PdfPasswordRequiredError, parsePdfBankStatement } from "../lib/pdf-bank-statement";
 
 type Entry = {
   id: number | string;
@@ -110,8 +111,12 @@ export default function FinanceDashboard() {
   const [importModal, setImportModal] = useState(false);
   const [importRows, setImportRows] = useState<ImportReviewRow[]>([]);
   const [importFileName, setImportFileName] = useState("");
+  const [importFile, setImportFile] = useState<File | null>(null);
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
+  const [readingStatement, setReadingStatement] = useState(false);
+  const [pdfNeedsPassword, setPdfNeedsPassword] = useState(false);
+  const [pdfPassword, setPdfPassword] = useState("");
 
   async function loadLocalEntries() {
     try {
@@ -510,46 +515,47 @@ export default function FinanceDashboard() {
   function openStatementImport() {
     setImportRows([]);
     setImportFileName("");
+    setImportFile(null);
     setImportError("");
+    setPdfNeedsPassword(false);
+    setPdfPassword("");
     setImportModal(true);
   }
 
   function closeStatementImport() {
-    if (importing) return;
+    if (importing || readingStatement) return;
     setImportModal(false);
     setImportRows([]);
     setImportFileName("");
+    setImportFile(null);
     setImportError("");
+    setPdfNeedsPassword(false);
+    setPdfPassword("");
   }
 
-  async function readStatementFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  async function processStatementFile(file: File, password = "") {
     setImportError("");
     setImportRows([]);
-    setImportFileName(file.name);
-
-    if (!/\.(csv|ofx)$/i.test(file.name)) {
-      setImportError("Escolha um extrato nos formatos CSV ou OFX.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setImportError("O arquivo é maior que 5 MB. Exporte um período menor e tente novamente.");
-      return;
-    }
+    setReadingStatement(true);
 
     try {
       const buffer = await file.arrayBuffer();
-      let text = new TextDecoder("utf-8").decode(buffer);
-      const replacementCount = (text.match(/�/g) ?? []).length;
-      if (replacementCount > Math.max(2, text.length * 0.002)) {
-        text = new TextDecoder("windows-1252").decode(buffer);
-      }
-      const parsed = parseBankStatement(file.name, text, entries.map((entry) => ({
+      const history = entries.map((entry) => ({
         name: entry.name,
         category: entry.category,
         kind: entry.kind,
-      })));
+      }));
+      let parsed: StatementTransaction[];
+      if (/\.pdf$/i.test(file.name)) {
+        parsed = await parsePdfBankStatement(buffer, password, history);
+      } else {
+        let text = new TextDecoder("utf-8").decode(buffer);
+        const replacementCount = (text.match(/�/g) ?? []).length;
+        if (replacementCount > Math.max(2, text.length * 0.002)) {
+          text = new TextDecoder("windows-1252").decode(buffer);
+        }
+        parsed = parseBankStatement(file.name, text, history);
+      }
       const reviewed = parsed.map((transaction, index) => {
         const duplicate = entries.some((entry) => {
           const sameMonth = entry.month === transaction.date.slice(0, 7);
@@ -569,9 +575,47 @@ export default function FinanceDashboard() {
         };
       });
       setImportRows(reviewed);
+      setPdfNeedsPassword(false);
+      setPdfPassword("");
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : "Não foi possível ler este extrato.");
+      if (error instanceof PdfPasswordRequiredError) {
+        setPdfNeedsPassword(true);
+        if (password) setImportError(error.message);
+      } else {
+        setPdfNeedsPassword(false);
+        setImportError(error instanceof Error ? error.message : "Não foi possível ler este extrato.");
+      }
+    } finally {
+      setReadingStatement(false);
     }
+  }
+
+  async function readStatementFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setImportFile(file);
+    setImportFileName(file.name);
+    setPdfNeedsPassword(false);
+    setPdfPassword("");
+
+    if (!/\.(csv|ofx|pdf)$/i.test(file.name)) {
+      setImportError("Escolha um extrato nos formatos PDF, CSV ou OFX.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setImportError("O arquivo é maior que 10 MB. Exporte um período menor e tente novamente.");
+      return;
+    }
+    await processStatementFile(file);
+  }
+
+  async function unlockStatementPdf(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importFile || !pdfPassword) {
+      setImportError("Digite a senha do PDF para continuar.");
+      return;
+    }
+    await processStatementFile(importFile, pdfPassword);
   }
 
   function updateImportRow(reviewId: string, changes: Partial<ImportReviewRow>) {
@@ -911,12 +955,19 @@ export default function FinanceDashboard() {
             </div>
 
             <label className={importFileName ? "statement-upload has-file" : "statement-upload"}>
-              <input type="file" accept=".csv,.ofx,text/csv,application/x-ofx" onChange={(event) => void readStatementFile(event)} />
+              <input type="file" accept=".pdf,.csv,.ofx,application/pdf,text/csv,application/x-ofx" onChange={(event) => void readStatementFile(event)} disabled={readingStatement} />
               <span className="statement-upload-icon">⇩</span>
-              <span><strong>{importFileName || "Escolher extrato do banco"}</strong><small>{importFileName ? "Clique para trocar o arquivo" : "Formatos CSV ou OFX · até 5 MB"}</small></span>
+              <span><strong>{readingStatement ? "Lendo o extrato…" : importFileName || "Escolher extrato do banco"}</strong><small>{importFileName ? "Clique para trocar o arquivo" : "PDF do C6 Bank, CSV ou OFX · até 10 MB"}</small></span>
             </label>
 
             {importError && <div className="import-error" role="alert">{importError}</div>}
+
+            {pdfNeedsPassword && (
+              <form className="pdf-password-panel" onSubmit={(event) => void unlockStatementPdf(event)}>
+                <div><span className="pdf-lock" aria-hidden="true">●</span><div><strong>PDF protegido</strong><p>A senha é usada somente para abrir o arquivo neste aparelho e não será armazenada.</p></div></div>
+                <div className="pdf-password-action"><label>Senha do PDF<input type="password" value={pdfPassword} onChange={(event) => setPdfPassword(event.target.value)} autoComplete="off" autoFocus aria-label="Senha do PDF" /></label><button type="submit" className="primary-button" disabled={readingStatement}>{readingStatement ? "Abrindo…" : "Ler extrato"}</button></div>
+              </form>
+            )}
 
             {importRows.length > 0 && (() => {
               const selectedRows = importRows.filter((row) => row.selected);
