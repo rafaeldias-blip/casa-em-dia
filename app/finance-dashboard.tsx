@@ -27,6 +27,16 @@ type ImportReviewRow = StatementTransaction & {
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+function getCurrentMonth() {
+  const parts = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Fortaleza",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  return year && month ? `${year}-${month}` : new Date().toISOString().slice(0, 7);
+}
 const defaultCategories = [
   "Moradia",
   "Casa",
@@ -83,7 +93,7 @@ const navigation = [
 
 export default function FinanceDashboard() {
   const [entries, setEntries] = useState<Entry[]>(fallbackEntries);
-  const [month, setMonth] = useState("2026-07");
+  const [month, setMonth] = useState(getCurrentMonth);
   const [section, setSection] = useState("overview");
   const [modal, setModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
