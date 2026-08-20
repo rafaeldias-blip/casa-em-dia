@@ -761,8 +761,6 @@ export default function FinanceDashboard() {
               <span>{monthLabel}</span>
               <button aria-label="Próximo mês" onClick={() => changeMonth(1)}>›</button>
             </div>
-            <button className="secondary-button import-button" onClick={openStatementImport}><span>⇩</span>Importar extrato</button>
-            <button className="primary-button" onClick={openNewEntry}><span>＋</span>Novo lançamento</button>
           </div>
         </header>
 
@@ -770,16 +768,16 @@ export default function FinanceDashboard() {
           <InvestmentView reserve={reserve} entries={investmentEntries} month={month} onEdit={openEditEntry} onDelete={deleteEntry} />
         ) : (
           <>
-            <section className="summary-grid" aria-label="Resumo financeiro">
+            <section className={section === "overview" ? "summary-grid overview-summary-grid" : "summary-grid"} aria-label="Resumo financeiro">
               <SummaryCard label="Entradas" value={totals.income} note="renda prevista" tone="green" symbol="↙" />
               <SummaryCard label="Gastos do mês" value={totals.fixed + totals.daily} note={`${Math.round(((totals.fixed + totals.daily) / Math.max(totals.income, 1)) * 100)}% da renda`} tone="blue" symbol="↗" />
               <SummaryCard label="Contas pendentes" value={totals.pending} note={`${active.filter((entry) => !Boolean(entry.paid) && entry.kind !== "income").length} pagamentos`} tone="red" symbol="!" />
               <SummaryCard label="Saldo projetado" value={totals.balance} note="ao fim do mês" tone="cream" symbol="≈" />
-              <SummaryCard label="Reserva de emergência" value={reserve} note="patrimônio protegido" tone="sage" symbol="◇" />
+              {section !== "overview" && <SummaryCard label="Reserva de emergência" value={reserve} note="patrimônio protegido" tone="sage" symbol="◇" />}
             </section>
 
             {section === "overview" && (
-              <section className="dashboard-grid">
+              <section className="dashboard-grid overview-flow-grid">
                 <article className="card chart-card">
                   <div className="card-heading">
                     <div><p className="eyebrow">FLUXO MENSAL</p><h2>Para onde vai seu dinheiro</h2></div>
@@ -797,73 +795,11 @@ export default function FinanceDashboard() {
                     </div>
                   </div>
                 </article>
-
-                <article className="card reserve-card">
-                  <div className="card-heading"><div><p className="eyebrow">RESERVA DE EMERGÊNCIA</p><h2>Seu colchão financeiro</h2></div><span className="shield">◇</span></div>
-                  <div className="reserve-value"><strong>{money.format(reserve)}</strong><span>de {money.format(30000)}</span></div>
-                  <div className="reserve-track"><i style={{ width: `${Math.min((reserve / 30000) * 100, 100)}%` }} /></div>
-                  <div className="reserve-foot"><span>41% da meta</span><strong>Faltam {money.format(30000 - reserve)}</strong></div>
-                  <p className="tip">No ritmo atual, sua meta chega em <strong>março de 2028</strong>.</p>
-                </article>
               </section>
             )}
 
-            {section === "overview" && (
-              <article className="card income-sources-card">
-                <div className="card-heading">
-                  <div><p className="eyebrow">ORIGEM DOS RECURSOS</p><h2>Entradas do mês</h2></div>
-                  <button className="text-button" onClick={openNewEntry}>Adicionar entrada</button>
-                </div>
-                <div className="income-source-list">
-                  {active.filter((entry) => entry.kind === "income").map((entry) => (
-                    <div className="income-source-row" key={entry.id}>
-                      <div className="income-source-icon">↙</div>
-                      <div><strong>{entry.name}</strong><span>{entry.category}</span></div>
-                      <strong>{money.format(entry.amount)}</strong>
-                      <div className="bill-actions">
-                        <button onClick={() => openEditEntry(entry)}>{entry.kind === "fixed" && entry.month < month ? "Editar / mês atual" : "Editar"}</button>
-                        <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
-                      </div>
-                    </div>
-                  ))}
-                  {!active.some((entry) => entry.kind === "income") && <div className="empty-state">Nenhuma entrada registrada neste mês.</div>}
-                </div>
-              </article>
-            )}
-
-            {section === "overview" && (
-              <article className="card reserve-movements-card">
-                <div className="card-heading">
-                  <div><p className="eyebrow">RESERVA DE EMERGÊNCIA</p><h2>Lançamentos da reserva</h2></div>
-                  <div className="reserve-actions">
-                    <button className="secondary-button" onClick={() => openReserveMovement("Reserva de emergência")}>Adicionar valor</button>
-                    <button className="withdraw-button" onClick={() => openReserveMovement(reserveWithdrawalCategory)}>Retirar valor</button>
-                  </div>
-                </div>
-                <p className="portfolio-intro">Acompanhe depósitos e retiradas sem perder o histórico da reserva.</p>
-                <div className="reserve-movement-list">
-                  {[...reserveEntries].sort((a, b) => b.month.localeCompare(a.month)).map((entry) => {
-                    const withdrawal = isReserveWithdrawal(entry);
-                    return <div className="reserve-movement-row" key={entry.id}>
-                      <div className={withdrawal ? "reserve-movement-icon withdrawal" : "reserve-movement-icon"}>{withdrawal ? "−" : "+"}</div>
-                      <div className="reserve-movement-name">
-                        <strong>{entry.name}</strong>
-                        <span>{withdrawal ? "Retirada" : "Depósito"} • {monthNames[Number(entry.month.slice(5)) - 1]} {entry.month.slice(0, 4)}</span>
-                      </div>
-                      <strong className={withdrawal ? "withdrawal-value" : ""}>{withdrawal ? "− " : "+ "}{money.format(entry.amount)}</strong>
-                      <div className="bill-actions">
-                        <button onClick={() => openEditEntry(entry)}>Editar</button>
-                        <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
-                      </div>
-                    </div>;
-                  })}
-                  {!reserveEntries.length && <div className="empty-state">Nenhum lançamento na reserva de emergência.</div>}
-                </div>
-              </article>
-            )}
-
-            <section className="lower-grid">
-              <article className="card bills-card">
+            <section className={section === "overview" ? "lower-grid overview-projection-grid" : "lower-grid"}>
+              {section !== "overview" && <article className="card bills-card">
                 <div className="card-heading">
                   <div><p className="eyebrow">{section === "extra" ? "CONTAS EXTRAS" : section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "extra" ? "Lançamentos extras" : section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
                   <button className="text-button" onClick={openNewEntry}>Adicionar</button>
@@ -891,7 +827,7 @@ export default function FinanceDashboard() {
                   ))}
                   {!selectedRows.length && <div className="empty-state">Nenhum lançamento para este período.</div>}
                 </div>
-              </article>
+              </article>}
 
               <article className="card projection-card">
                 <div className="card-heading"><div><p className="eyebrow">PROJEÇÃO</p><h2>Próximos 6 meses</h2></div><span className="projection-total">média {money.format(3987)}</span></div>
