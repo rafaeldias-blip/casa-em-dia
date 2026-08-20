@@ -76,7 +76,7 @@ h2 { font-size:21px; }
 .summary-card p { margin:5px 0 0; color:var(--muted); font-size:10px; }
 .dashboard-grid,.lower-grid,.investment-cards { display:grid; gap:15px; grid-template-columns:1.45fr 1fr; margin-bottom:15px; }
 .lower-grid { grid-template-columns:1.6fr 1fr; }
-.overview-flow-grid,.overview-projection-grid { grid-template-columns:1fr; }
+.overview-flow-grid,.overview-projection-grid,.fixed-bills-grid { grid-template-columns:1fr; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:13px; padding:21px; }
 .card-heading { display:flex; justify-content:space-between; align-items:flex-start; }
 .trend,.projection-total { padding:6px 8px; border-radius:6px; color:var(--green); background:#e8efe7; font-size:9px; font-weight:700; }

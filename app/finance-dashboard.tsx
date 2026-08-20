@@ -761,6 +761,10 @@ export default function FinanceDashboard() {
               <span>{monthLabel}</span>
               <button aria-label="Próximo mês" onClick={() => changeMonth(1)}>›</button>
             </div>
+            {section !== "overview" && <>
+              <button className="secondary-button import-button" onClick={openStatementImport}><span>⇩</span>Importar extrato</button>
+              <button className="primary-button" onClick={openNewEntry}><span>＋</span>Novo lançamento</button>
+            </>}
           </div>
         </header>
 
@@ -798,7 +802,7 @@ export default function FinanceDashboard() {
               </section>
             )}
 
-            <section className={section === "overview" ? "lower-grid overview-projection-grid" : "lower-grid"}>
+            <section className={section === "overview" ? "lower-grid overview-projection-grid" : section === "fixed" ? "lower-grid fixed-bills-grid" : "lower-grid"}>
               {section !== "overview" && <article className="card bills-card">
                 <div className="card-heading">
                   <div><p className="eyebrow">{section === "extra" ? "CONTAS EXTRAS" : section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "extra" ? "Lançamentos extras" : section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
@@ -829,7 +833,7 @@ export default function FinanceDashboard() {
                 </div>
               </article>}
 
-              <article className="card projection-card">
+              {section !== "fixed" && <article className="card projection-card">
                 <div className="card-heading"><div><p className="eyebrow">PROJEÇÃO</p><h2>Próximos 6 meses</h2></div><span className="projection-total">média {money.format(3987)}</span></div>
                 <div className="bar-chart">
                   {projection.map((item, index) => (
@@ -841,7 +845,7 @@ export default function FinanceDashboard() {
                   ))}
                 </div>
                 <div className="projection-note"><span>●</span><p><strong>Dezembro pede atenção.</strong><br />Parcelas e despesas sazonais elevam os gastos em 13%.</p></div>
-              </article>
+              </article>}
             </section>
           </>
         )}
