@@ -2,7 +2,7 @@
 
 import type { Session } from "@supabase/supabase-js";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { isSupabaseConfigured, supabase } from "../lib/supabase-browser";
+import { isSecureBackendUnavailable, isSupabaseConfigured, supabase } from "../lib/supabase-browser";
 import { normalizeStatementText, parseBankStatement, type StatementTransaction } from "../lib/bank-statement";
 import { PdfPasswordRequiredError, parsePdfBankStatement } from "../lib/pdf-bank-statement";
 
@@ -938,6 +938,10 @@ export default function FinanceDashboard() {
 
   async function signOut() {
     if (supabase) await supabase.auth.signOut();
+  }
+
+  if (isSecureBackendUnavailable) {
+    return <div className="auth-loading">Conexão segura indisponível. Tente novamente em alguns instantes.</div>;
   }
 
   if (isSupabaseConfigured && !authReady) {
