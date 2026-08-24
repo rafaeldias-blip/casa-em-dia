@@ -1,7 +1,7 @@
 "use client";
 
 import type { Session } from "@supabase/supabase-js";
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { isSupabaseConfigured, supabase } from "../lib/supabase-browser";
 import { normalizeStatementText, parseBankStatement, type StatementTransaction } from "../lib/bank-statement";
 import { PdfPasswordRequiredError, parsePdfBankStatement } from "../lib/pdf-bank-statement";
@@ -18,6 +18,13 @@ type Entry = {
   recurring: number | boolean;
   installment_current: number | null;
   installment_total: number | null;
+};
+
+type IncomeTemplate = {
+  id: number | string;
+  name: string;
+  category: string;
+  amount: number;
 };
 
 type ImportReviewRow = StatementTransaction & {
@@ -38,6 +45,10 @@ function getCurrentMonth() {
   const month = parts.find((part) => part.type === "month")?.value;
   return year && month ? `${year}-${month}` : new Date().toISOString().slice(0, 7);
 }
+function addMonths(month: string, delta: number) {
+  const date = new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
 const defaultCategories = [
   "Moradia",
   "Casa",
@@ -57,6 +68,7 @@ const defaultCategories = [
   "Outros",
 ];
 const reserveWithdrawalCategory = "Retirada da reserva";
+const incomeTemplateMonth = "1900-01";
 const authorizedFamilyEmails = new Set([
   "rafael.diased@gmail.com",
   "clarafcr@gmail.com",
@@ -90,10 +102,12 @@ const navigation = [
   ["daily", "◌", "Gastos do dia"],
   ["installment", "▦", "Parcelamentos"],
   ["investments", "↗", "Investimentos"],
+  ["settings", "⚙", "Configurações"],
 ] as const;
 
 export default function FinanceDashboard() {
   const [entries, setEntries] = useState<Entry[]>(fallbackEntries);
+  const [incomeTemplates, setIncomeTemplates] = useState<IncomeTemplate[]>([]);
   const [month, setMonth] = useState(getCurrentMonth);
   const [section, setSection] = useState("overview");
   const [modal, setModal] = useState(false);
@@ -117,20 +131,33 @@ export default function FinanceDashboard() {
   const [readingStatement, setReadingStatement] = useState(false);
   const [pdfNeedsPassword, setPdfNeedsPassword] = useState(false);
   const [pdfPassword, setPdfPassword] = useState("");
+  const supabaseSyncRef = useRef<Promise<void> | null>(null);
 
-  async function loadLocalEntries() {
+  async function loadLocalEntries(targetMonth = month) {
     try {
-      const response = await fetch("/api/finance");
+      const response = await fetch(`/api/finance?month=${encodeURIComponent(targetMonth)}`);
       if (response.ok) {
-        const data = (await response.json()) as { entries: Entry[] };
+        const data = (await response.json()) as { entries: Entry[]; incomeTemplates?: IncomeTemplate[] };
         setEntries(data.entries);
+        setIncomeTemplates(data.incomeTemplates ?? []);
       }
     } finally {
       setLoading(false);
     }
   }
 
-  async function loadSupabaseEntries() {
+  async function loadSupabaseEntries(targetMonth = month) {
+    if (supabaseSyncRef.current) await supabaseSyncRef.current;
+    const sync = syncSupabaseEntries(targetMonth);
+    supabaseSyncRef.current = sync;
+    try {
+      await sync;
+    } finally {
+      if (supabaseSyncRef.current === sync) supabaseSyncRef.current = null;
+    }
+  }
+
+  async function syncSupabaseEntries(targetMonth: string) {
     if (!supabase) return;
     setLoading(true);
     const { data: activeFamilyId, error: familyError } = await supabase.rpc("couto_dias_bootstrap_family");
@@ -141,34 +168,117 @@ export default function FinanceDashboard() {
     }
 
     setFamilyId(activeFamilyId);
-    const { data, error } = await supabase
+    const selectEntries = () => supabase
       .from("couto_dias_finance_entries")
       .select("id,kind,name,category,amount,month,due_day,paid,recurring,installment_current,installment_total")
       .eq("family_id", activeFamilyId)
       .order("month", { ascending: true });
 
-    if (error) {
-      setToast("Não foi possível sincronizar os lançamentos.");
-    } else {
-      setEntries((data ?? []).map((entry) => ({
+    let { data, error } = await selectEntries();
+    if (!error) {
+      const normalized = (data ?? []).map((entry) => ({
         ...entry,
         amount: Number(entry.amount),
         month: String(entry.month).slice(0, 7),
-      })) as Entry[]);
+      })) as Entry[];
+      const recurringMonths = normalized
+        .filter((entry) => entry.kind === "fixed" && Boolean(entry.recurring))
+        .map((entry) => entry.month)
+        .sort();
+      const targetMonths: string[] = [];
+      const lastTarget = addMonths(targetMonth, 1);
+      let nextTarget = recurringMonths.length ? addMonths(recurringMonths[0], 1) : lastTarget;
+      if (addMonths(nextTarget, 119) < lastTarget) nextTarget = addMonths(lastTarget, -119);
+      while (nextTarget <= lastTarget && targetMonths.length < 120) {
+        targetMonths.push(nextTarget);
+        nextTarget = addMonths(nextTarget, 1);
+      }
+      const generated = await generateRecurringFixedEntries(activeFamilyId, normalized, targetMonths);
+      if (generated) ({ data, error } = await selectEntries());
+    }
+
+    if (error) {
+      setToast("Não foi possível sincronizar os lançamentos.");
+    } else {
+      const normalized = (data ?? []).map((entry) => ({
+        ...entry,
+        amount: Number(entry.amount),
+        month: String(entry.month).slice(0, 7),
+      })) as Entry[];
+      setIncomeTemplates(normalized
+        .filter((entry) => entry.kind === "income" && Boolean(entry.recurring) && entry.month === incomeTemplateMonth)
+        .map(({ id, name, category, amount }) => ({ id, name, category, amount }))
+        .sort((a, b) => a.name.localeCompare(b.name)));
+      setEntries(normalized.filter((entry) => !(entry.kind === "income" && Boolean(entry.recurring) && entry.month === incomeTemplateMonth)));
     }
     setLoading(false);
   }
 
+  async function generateRecurringFixedEntries(activeFamilyId: string, sourceEntries: Entry[], targetMonths: string[]) {
+    if (!supabase) return 0;
+    const working = [...sourceEntries];
+    let inserted = 0;
+    const orderedTargets = [...new Set(targetMonths)].sort();
+
+    for (const targetMonth of orderedTargets) {
+      const recurring = working
+        .filter((entry) => entry.kind === "fixed" && Boolean(entry.recurring) && entry.month < targetMonth)
+        .sort((a, b) => b.month.localeCompare(a.month));
+      const latestByBill = new Map<string, Entry>();
+      recurring.forEach((entry) => {
+        const key = `${entry.name.trim().toLocaleLowerCase("pt-BR")}|${entry.category}|${entry.due_day ?? 0}`;
+        if (!latestByBill.has(key)) latestByBill.set(key, entry);
+      });
+      const existingKeys = new Set(working
+        .filter((entry) => entry.kind === "fixed" && Boolean(entry.recurring) && entry.month === targetMonth)
+        .map((entry) => `${entry.name.trim().toLocaleLowerCase("pt-BR")}|${entry.category}|${entry.due_day ?? 0}`));
+      const missing = [...latestByBill.entries()]
+        .filter(([key]) => !existingKeys.has(key))
+        .map(([, entry]) => ({
+          family_id: activeFamilyId,
+          kind: "fixed",
+          name: entry.name,
+          category: entry.category,
+          amount: entry.amount,
+          month: `${targetMonth}-01`,
+          due_day: entry.due_day,
+          paid: false,
+          recurring: true,
+          installment_current: null,
+          installment_total: null,
+        }));
+      if (!missing.length) continue;
+      const { error } = await supabase.from("couto_dias_finance_entries").insert(missing);
+      if (error) continue;
+      inserted += missing.length;
+      working.push(...missing.map((entry, index) => ({
+        id: `generated-${targetMonth}-${index}`,
+        kind: "fixed" as const,
+        name: entry.name,
+        category: entry.category,
+        amount: entry.amount,
+        month: targetMonth,
+        due_day: entry.due_day,
+        paid: false,
+        recurring: true,
+        installment_current: null,
+        installment_total: null,
+      })));
+    }
+    return inserted;
+  }
+
   useEffect(() => {
     const initialAuthType = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type");
-    if (initialAuthType === "invite" || initialAuthType === "recovery") {
-      setNeedsPasswordSetup(true);
-    }
-
     const savedTheme = window.localStorage.getItem("couto-dias-sidebar-theme");
-    if (savedTheme && ["sage", "sand", "mist"].includes(savedTheme)) {
-      setSidebarTheme(savedTheme);
-    }
+    queueMicrotask(() => {
+      if (initialAuthType === "invite" || initialAuthType === "recovery") {
+        setNeedsPasswordSetup(true);
+      }
+      if (savedTheme && ["sage", "sand", "mist"].includes(savedTheme)) {
+        setSidebarTheme(savedTheme);
+      }
+    });
 
     if (!supabase) {
       void loadLocalEntries();
@@ -185,6 +295,7 @@ export default function FinanceDashboard() {
         if (!mustCreatePassword) void loadSupabaseEntries();
       } else {
         setEntries([]);
+        setIncomeTemplates([]);
         setFamilyId(null);
         setLoading(false);
       }
@@ -512,6 +623,135 @@ export default function FinanceDashboard() {
     }
   }
 
+  async function saveIncomeTemplate(template: Omit<IncomeTemplate, "id">, templateId?: IncomeTemplate["id"]) {
+    if (!template.name.trim() || !Number.isFinite(template.amount) || template.amount <= 0) {
+      setToast("Informe um nome e um valor maior que zero.");
+      setTimeout(() => setToast(""), 3000);
+      return false;
+    }
+    if (supabase && session && familyId) {
+      const request = templateId
+        ? supabase.from("couto_dias_finance_entries").update({
+            name: template.name,
+            category: template.category,
+            amount: template.amount,
+          }).eq("id", templateId).eq("family_id", familyId)
+        : supabase.from("couto_dias_finance_entries").insert({
+            family_id: familyId,
+            kind: "income",
+            name: template.name,
+            category: template.category,
+            amount: template.amount,
+            month: `${incomeTemplateMonth}-01`,
+            paid: true,
+            recurring: true,
+          });
+      const { error } = await request;
+      if (error) {
+        setToast("A entrada principal não pôde ser salva.");
+        return false;
+      }
+      await loadSupabaseEntries(month);
+    } else {
+      const response = await fetch("/api/finance", {
+        method: templateId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resource: "income-template", id: templateId, ...template }),
+      }).catch(() => null);
+      if (!response?.ok) {
+        setToast("A entrada principal não pôde ser salva.");
+        return false;
+      }
+      await loadLocalEntries(month);
+    }
+    setToast(templateId ? "Entrada principal atualizada." : "Entrada principal cadastrada.");
+    setTimeout(() => setToast(""), 2600);
+    return true;
+  }
+
+  async function deleteIncomeTemplate(template: IncomeTemplate) {
+    if (!window.confirm(`Excluir a entrada principal "${template.name}"?`)) return;
+    if (supabase && session && familyId) {
+      const { error } = await supabase
+        .from("couto_dias_finance_entries")
+        .delete()
+        .eq("id", template.id)
+        .eq("family_id", familyId);
+      if (error) {
+        setToast("A entrada principal não pôde ser excluída.");
+        return;
+      }
+      await loadSupabaseEntries(month);
+    } else {
+      const response = await fetch("/api/finance", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resource: "income-template", id: template.id }),
+      }).catch(() => null);
+      if (!response?.ok) {
+        setToast("A entrada principal não pôde ser excluída.");
+        return;
+      }
+      await loadLocalEntries(month);
+    }
+    setToast("Entrada principal excluída.");
+    setTimeout(() => setToast(""), 2600);
+  }
+
+  async function launchIncomeTemplate(template: IncomeTemplate) {
+    const alreadyExists = entries.some((entry) => entry.kind === "income"
+      && entry.month === month
+      && entry.name.trim().toLowerCase() === template.name.trim().toLowerCase());
+    if (alreadyExists) {
+      setToast(`${template.name} já foi lançado em ${monthLabel}.`);
+      setTimeout(() => setToast(""), 3200);
+      return;
+    }
+
+    const payload = {
+      kind: "income" as const,
+      name: template.name,
+      category: template.category,
+      amount: template.amount,
+      month,
+      dueDay: null,
+      paid: true,
+      recurring: false,
+      installmentCurrent: null,
+      installmentTotal: null,
+    };
+    if (supabase && session && familyId) {
+      const { error } = await supabase.from("couto_dias_finance_entries").insert({
+        family_id: familyId,
+        kind: payload.kind,
+        name: payload.name,
+        category: payload.category,
+        amount: payload.amount,
+        month: `${payload.month}-01`,
+        paid: true,
+        recurring: false,
+      });
+      if (error) {
+        setToast("A entrada não pôde ser lançada neste mês.");
+        return;
+      }
+      await loadSupabaseEntries(month);
+    } else {
+      const response = await fetch("/api/finance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => null);
+      if (!response?.ok) {
+        setToast("A entrada não pôde ser lançada neste mês.");
+        return;
+      }
+      await loadLocalEntries(month);
+    }
+    setToast(`${template.name} lançado em ${monthLabel}.`);
+    setTimeout(() => setToast(""), 2600);
+  }
+
   function openStatementImport() {
     setImportRows([]);
     setImportFileName("");
@@ -690,8 +930,10 @@ export default function FinanceDashboard() {
   }
 
   function changeMonth(delta: number) {
-    const date = new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + delta, 1);
-    setMonth(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`);
+    const nextMonth = addMonths(month, delta);
+    setMonth(nextMonth);
+    if (supabase && session) void loadSupabaseEntries(nextMonth);
+    else void loadLocalEntries(nextMonth);
   }
 
   async function signOut() {
@@ -761,14 +1003,22 @@ export default function FinanceDashboard() {
               <span>{monthLabel}</span>
               <button aria-label="Próximo mês" onClick={() => changeMonth(1)}>›</button>
             </div>
-            {section !== "overview" && <>
+            {!["overview", "settings"].includes(section) && <>
               <button className="secondary-button import-button" onClick={openStatementImport}><span>⇩</span>Importar extrato</button>
               <button className="primary-button" onClick={openNewEntry}><span>＋</span>Novo lançamento</button>
             </>}
           </div>
         </header>
 
-        {section === "investments" ? (
+        {section === "settings" ? (
+          <SettingsView
+            templates={incomeTemplates}
+            monthLabel={monthLabel}
+            onSave={saveIncomeTemplate}
+            onDelete={deleteIncomeTemplate}
+            onLaunch={launchIncomeTemplate}
+          />
+        ) : section === "investments" ? (
           <InvestmentView reserve={reserve} entries={investmentEntries} month={month} onEdit={openEditEntry} onDelete={deleteEntry} />
         ) : (
           <>
@@ -857,13 +1107,14 @@ export default function FinanceDashboard() {
             key={id}
             className={section === id ? "mobile-nav-item active" : "mobile-nav-item"}
             aria-current={section === id ? "page" : undefined}
+            aria-label={label}
             onClick={() => {
               setSection(id);
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
           >
             <span aria-hidden="true">{icon}</span>
-            <small>{id === "overview" ? "Início" : id === "fixed" ? "Contas" : id === "extra" ? "Extras" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : "Investir"}</small>
+            <small>{id === "overview" ? "Início" : id === "fixed" ? "Contas" : id === "extra" ? "Extras" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : id === "investments" ? "Investir" : "Ajustes"}</small>
           </button>
         ))}
       </nav>
@@ -1086,6 +1337,93 @@ function SummaryCard({ label, value, note, tone, symbol }: { label: string; valu
 
 function Legend({ color, label, value }: { color: string; label: string; value: number }) {
   return <div className="legend-row"><i style={{ background: color }} /><span>{label}</span><strong>{money.format(value)}</strong></div>;
+}
+
+function SettingsView({
+  templates,
+  monthLabel,
+  onSave,
+  onDelete,
+  onLaunch,
+}: {
+  templates: IncomeTemplate[];
+  monthLabel: string;
+  onSave: (template: Omit<IncomeTemplate, "id">, templateId?: IncomeTemplate["id"]) => Promise<boolean>;
+  onDelete: (template: IncomeTemplate) => Promise<void>;
+  onLaunch: (template: IncomeTemplate) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<IncomeTemplate | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function submitTemplate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const amount = Number(String(form.get("amount")).replace(",", "."));
+    setSaving(true);
+    const saved = await onSave({
+      name: String(form.get("name")).trim(),
+      category: String(form.get("category") || "Renda"),
+      amount,
+    }, editing?.id);
+    setSaving(false);
+    if (saved) {
+      setEditing(null);
+      formElement.reset();
+    }
+  }
+
+  return <section className="settings-view">
+    <article className="card settings-intro-card">
+      <div>
+        <p className="eyebrow">ENTRADAS PRINCIPAIS</p>
+        <h2>Cadastre salário e outras rendas frequentes</h2>
+        <p>Deixe as fontes principais salvas e lance cada uma no mês escolhido com um toque.</p>
+      </div>
+      <span className="settings-icon" aria-hidden="true">↙</span>
+    </article>
+
+    <div className="settings-grid">
+      <article className="card income-template-form-card">
+        <p className="eyebrow">{editing ? "EDITAR ENTRADA" : "NOVA ENTRADA PRINCIPAL"}</p>
+        <h2>{editing ? "Atualizar renda" : "Adicionar renda"}</h2>
+        <form key={editing ? String(editing.id) : "new-income-template"} onSubmit={(event) => void submitTemplate(event)}>
+          <label>Nome da entrada<input name="name" defaultValue={editing?.name ?? ""} placeholder="Ex.: Salário" required maxLength={120} /></label>
+          <div className="form-row">
+            <label>Categoria<select name="category" defaultValue={editing?.category ?? "Renda"}><option value="Renda">Renda</option><option value="Outros">Outros</option></select></label>
+            <label>Valor padrão<input name="amount" inputMode="decimal" defaultValue={editing ? String(editing.amount).replace(".", ",") : ""} placeholder="0,00" required /></label>
+          </div>
+          <div className="settings-form-actions">
+            {editing && <button type="button" className="secondary-button" onClick={() => setEditing(null)}>Cancelar</button>}
+            <button type="submit" className="primary-button" disabled={saving}>{saving ? "Salvando…" : editing ? "Salvar alterações" : "Cadastrar entrada"}</button>
+          </div>
+        </form>
+      </article>
+
+      <article className="card income-sources-card">
+        <div className="card-heading">
+          <div><p className="eyebrow">FONTES CADASTRADAS</p><h2>Entradas da família</h2></div>
+          <span className="portfolio-count">{templates.length} {templates.length === 1 ? "entrada" : "entradas"}</span>
+        </div>
+        <p className="portfolio-intro">“Lançar em {monthLabel}” cria uma entrada paga no mês atual sem alterar o valor padrão.</p>
+        <div className="income-source-list">
+          {templates.map((template) => (
+            <div className="income-source-row" key={template.id}>
+              <div className="income-source-icon">↙</div>
+              <div><strong>{template.name}</strong><span>{template.category}</span></div>
+              <strong>{money.format(template.amount)}</strong>
+              <div className="bill-actions">
+                <button onClick={() => void onLaunch(template)}>Lançar no mês</button>
+                <button onClick={() => setEditing(template)}>Editar</button>
+                <button className="delete-action" onClick={() => void onDelete(template)}>Excluir</button>
+              </div>
+            </div>
+          ))}
+          {!templates.length && <div className="empty-state">Nenhuma entrada principal cadastrada. Comece pelo salário da família.</div>}
+        </div>
+      </article>
+    </div>
+  </section>;
 }
 
 function InvestmentView({
