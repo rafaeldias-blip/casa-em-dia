@@ -49,6 +49,18 @@ function addMonths(month: string, delta: number) {
   const date = new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + delta, 1);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
+function migrationSignature(entry: Pick<Entry, "kind" | "name" | "category" | "amount" | "month" | "due_day" | "installment_current" | "installment_total">) {
+  return [
+    entry.kind,
+    entry.name.trim().toLocaleLowerCase("pt-BR"),
+    entry.category.trim().toLocaleLowerCase("pt-BR"),
+    Number(entry.amount).toFixed(2),
+    entry.month.slice(0, 7),
+    entry.due_day ?? 0,
+    entry.installment_current ?? 0,
+    entry.installment_total ?? 0,
+  ].join("|");
+}
 const defaultCategories = [
   "Moradia",
   "Casa",
@@ -176,11 +188,20 @@ export default function FinanceDashboard() {
 
     let { data, error } = await selectEntries();
     if (!error) {
-      const normalized = (data ?? []).map((entry) => ({
+      let normalized = (data ?? []).map((entry) => ({
         ...entry,
         amount: Number(entry.amount),
         month: String(entry.month).slice(0, 7),
       })) as Entry[];
+      const recovered = await recoverAuxiliaryHistory(activeFamilyId, normalized);
+      if (recovered) {
+        ({ data, error } = await selectEntries());
+        normalized = (data ?? []).map((entry) => ({
+          ...entry,
+          amount: Number(entry.amount),
+          month: String(entry.month).slice(0, 7),
+        })) as Entry[];
+      }
       const recurringMonths = normalized
         .filter((entry) => entry.kind === "fixed" && Boolean(entry.recurring))
         .map((entry) => entry.month)
@@ -212,6 +233,86 @@ export default function FinanceDashboard() {
       setEntries(normalized.filter((entry) => !(entry.kind === "income" && Boolean(entry.recurring) && entry.month === incomeTemplateMonth)));
     }
     setLoading(false);
+  }
+
+  async function recoverAuxiliaryHistory(activeFamilyId: string, currentEntries: Entry[]) {
+    if (!supabase || typeof window === "undefined") return 0;
+    const migrationKey = `couto-dias-history-recovered-${activeFamilyId}`;
+    if (window.localStorage.getItem(migrationKey) === "done") return 0;
+
+    const { data: authData } = await supabase.auth.getSession();
+    const accessToken = authData.session?.access_token;
+    if (!accessToken) return 0;
+
+    const response = await fetch("/api/finance?migration=history", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    }).catch(() => null);
+    if (!response?.ok) return 0;
+
+    const history = await response.json() as { entries?: Entry[]; incomeTemplates?: IncomeTemplate[] };
+    const auxiliaryEntries = (history.entries ?? []).map((entry) => ({
+      ...entry,
+      amount: Number(entry.amount),
+      month: String(entry.month).slice(0, 7),
+    }));
+    const auxiliaryTemplates: Entry[] = (history.incomeTemplates ?? []).map((template) => ({
+      id: `template-${template.id}`,
+      kind: "income",
+      name: template.name,
+      category: template.category,
+      amount: Number(template.amount),
+      month: incomeTemplateMonth,
+      due_day: null,
+      paid: true,
+      recurring: true,
+      installment_current: null,
+      installment_total: null,
+    }));
+
+    const available = new Map<string, number>();
+    currentEntries.forEach((entry) => {
+      const signature = migrationSignature(entry);
+      available.set(signature, (available.get(signature) ?? 0) + 1);
+    });
+    const missing = [...auxiliaryEntries, ...auxiliaryTemplates].filter((entry) => {
+      const signature = migrationSignature(entry);
+      const existing = available.get(signature) ?? 0;
+      if (existing > 0) {
+        available.set(signature, existing - 1);
+        return false;
+      }
+      return true;
+    });
+
+    if (!missing.length) {
+      window.localStorage.setItem(migrationKey, "done");
+      return 0;
+    }
+
+    const { error } = await supabase.from("couto_dias_finance_entries").insert(missing.map((entry) => ({
+      family_id: activeFamilyId,
+      kind: entry.kind,
+      name: entry.name,
+      category: entry.category,
+      amount: entry.amount,
+      month: `${entry.month}-01`,
+      due_day: entry.due_day,
+      paid: Boolean(entry.paid),
+      recurring: Boolean(entry.recurring),
+      installment_current: entry.installment_current,
+      installment_total: entry.installment_total,
+    })));
+    if (error) {
+      setToast("O histórico anterior foi localizado, mas ainda não pôde ser recuperado.");
+      setTimeout(() => setToast(""), 4200);
+      return 0;
+    }
+
+    window.localStorage.setItem(migrationKey, "done");
+    setToast(`${missing.length} lançamentos anteriores foram recuperados com segurança.`);
+    setTimeout(() => setToast(""), 4200);
+    return missing.length;
   }
 
   async function generateRecurringFixedEntries(activeFamilyId: string, sourceEntries: Entry[], targetMonths: string[]) {

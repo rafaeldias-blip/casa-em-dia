@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { createClient } from "@supabase/supabase-js";
 
 type EntryPayload = {
   id?: number;
@@ -37,6 +38,31 @@ const seeds = [
   ["investment", "Tesouro Selic", "Investimentos", 700, "2026-07", null, 1, 1, null, null],
   ["reserve", "Reserva de emergência", "Reserva", 12400, "2026-07", null, 1, 0, null, null],
 ] as const;
+
+const authorizedFamilyEmails = new Set([
+  "rafael.diased@gmail.com",
+  "clarafcr@gmail.com",
+]);
+
+async function isAuthorizedRequest(request: Request) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!supabaseUrl || !supabasePublishableKey) return true;
+
+  const authorization = request.headers.get("authorization") ?? "";
+  const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!accessToken) return false;
+
+  const authClient = createClient(supabaseUrl, supabasePublishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await authClient.auth.getUser(accessToken);
+  return !error && Boolean(data.user?.email) && authorizedFamilyEmails.has(data.user!.email!.toLowerCase());
+}
+
+function unauthorizedResponse() {
+  return Response.json({ error: "Acesso não autorizado." }, { status: 401 });
+}
 
 async function ensureDatabase() {
   const db = env.DB;
@@ -114,6 +140,7 @@ async function generateRecurringEntries(targetMonth: string) {
 
 export async function GET(request: Request) {
   try {
+    if (!(await isAuthorizedRequest(request))) return unauthorizedResponse();
     await ensureDatabase();
     const requestedMonth = new URL(request.url).searchParams.get("month");
     if (requestedMonth && /^\d{4}-\d{2}$/.test(requestedMonth)) {
@@ -140,6 +167,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    if (!(await isAuthorizedRequest(request))) return unauthorizedResponse();
     await ensureDatabase();
     const body = (await request.json()) as EntryPayload;
     if (body.resource === "income-template") {
@@ -177,6 +205,7 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
+    if (!(await isAuthorizedRequest(request))) return unauthorizedResponse();
     await ensureDatabase();
     const body = (await request.json()) as EntryPayload;
     if (!body.id) return Response.json({ error: "Lançamento inválido." }, { status: 400 });
@@ -219,6 +248,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    if (!(await isAuthorizedRequest(request))) return unauthorizedResponse();
     await ensureDatabase();
     const body = (await request.json()) as EntryPayload;
     if (!body.id) return Response.json({ error: "Lançamento inválido." }, { status: 400 });
