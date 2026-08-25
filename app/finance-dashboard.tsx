@@ -90,6 +90,13 @@ function isReserveWithdrawal(entry: Entry) {
   return entry.kind === "reserve" && entry.category === reserveWithdrawalCategory;
 }
 
+function isSameFixedSeries(entry: Entry, reference: Entry) {
+  return entry.kind === "fixed"
+    && entry.name.trim().toLocaleLowerCase("pt-BR") === reference.name.trim().toLocaleLowerCase("pt-BR")
+    && entry.category.trim().toLocaleLowerCase("pt-BR") === reference.category.trim().toLocaleLowerCase("pt-BR")
+    && (entry.due_day ?? 0) === (reference.due_day ?? 0);
+}
+
 const fallbackEntries: Entry[] = [
   { id: 1, kind: "income", name: "Salário da casa", category: "Renda", amount: 8200, month: "2026-07", due_day: null, paid: 1, recurring: 1, installment_current: null, installment_total: null },
   { id: 2, kind: "fixed", name: "Financiamento", category: "Moradia", amount: 2100, month: "2026-07", due_day: 10, paid: 1, recurring: 1, installment_current: null, installment_total: null },
@@ -109,6 +116,7 @@ const fallbackEntries: Entry[] = [
 
 const navigation = [
   ["overview", "⌂", "Visão geral"],
+  ["income", "↙", "Entradas"],
   ["fixed", "▤", "Contas da casa"],
   ["extra", "+", "Conta Extra"],
   ["daily", "◌", "Gastos do dia"],
@@ -443,6 +451,8 @@ export default function FinanceDashboard() {
 
   const selectedRows = section === "fixed"
     ? active.filter((entry) => entry.kind === "fixed")
+    : section === "income"
+      ? active.filter((entry) => entry.kind === "income")
     : section === "extra"
       ? active.filter((entry) => entry.category === "Conta Extra")
     : section === "daily"
@@ -545,7 +555,11 @@ export default function FinanceDashboard() {
 
   function openNewEntry() {
     setEditingEntry(null);
-    if (section === "extra") {
+    if (section === "income") {
+      setFormKind("income");
+      setFormCategory("Renda");
+      setNewEntryPreset({ kind: "income", category: "Renda" });
+    } else if (section === "extra") {
       setFormKind("fixed");
       setFormCategory("Conta Extra");
       setNewEntryPreset({ kind: "fixed", category: "Conta Extra" });
@@ -751,30 +765,78 @@ export default function FinanceDashboard() {
   }
 
   async function deleteEntry(entry: Entry) {
-    if (!window.confirm(`Excluir "${entry.name}"? Esta ação não pode ser desfeita.`)) return;
-    setEntries((all) => all.filter((item) => item.id !== entry.id));
-    setToast("Lançamento excluído.");
+    const deletesFixedSeries = entry.kind === "fixed" && Boolean(entry.recurring);
+    const confirmation = deletesFixedSeries
+      ? `Excluir a conta fixa "${entry.name}" deste mês e dos próximos? O histórico anterior será mantido.`
+      : `Excluir "${entry.name}"? Esta ação não pode ser desfeita.`;
+    if (!window.confirm(confirmation)) return;
+
+    const previousEntries = entries;
+    const seriesEntries = deletesFixedSeries
+      ? entries.filter((item) => isSameFixedSeries(item, entry))
+      : [entry];
+    const entriesToRemove = deletesFixedSeries
+      ? seriesEntries.filter((item) => item.month >= entry.month)
+      : [entry];
+    const removedIds = new Set(entriesToRemove.map((item) => item.id));
+    setEntries((all) => all.filter((item) => !removedIds.has(item.id)));
+    setToast(deletesFixedSeries ? "Conta fixa encerrada a partir deste mês." : "Lançamento excluído.");
     setTimeout(() => setToast(""), 2600);
 
     if (supabase && session && familyId) {
-      const { error } = await supabase
-        .from("couto_dias_finance_entries")
-        .delete()
-        .eq("id", entry.id)
-        .eq("family_id", familyId);
-      if (error) {
-        setEntries((all) => [...all, entry]);
-        setToast("O lançamento não pôde ser excluído.");
+      let failed = false;
+      const historicalIds = deletesFixedSeries
+        ? seriesEntries.filter((item) => item.month < entry.month && Boolean(item.recurring)).map((item) => item.id)
+        : [];
+      if (historicalIds.length) {
+        const { error } = await supabase
+          .from("couto_dias_finance_entries")
+          .update({ recurring: false })
+          .eq("family_id", familyId)
+          .in("id", historicalIds);
+        failed = Boolean(error);
+      }
+      if (!failed) {
+        const targetIds = entriesToRemove.map((item) => item.id);
+        const { data: deleted, error } = await supabase
+          .from("couto_dias_finance_entries")
+          .delete()
+          .eq("family_id", familyId)
+          .in("id", targetIds)
+          .select("id");
+        failed = Boolean(error) || (deleted?.length ?? 0) !== targetIds.length;
+      }
+      if (failed) {
+        if (historicalIds.length) {
+          await supabase
+            .from("couto_dias_finance_entries")
+            .update({ recurring: true })
+            .eq("family_id", familyId)
+            .in("id", historicalIds);
+        }
+        setEntries(previousEntries);
+        setToast("A conta não pôde ser excluída. Tente novamente.");
+      } else {
+        await loadSupabaseEntries(month);
       }
     } else {
       const response = await fetch("/api/finance", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: entry.id }),
+        body: JSON.stringify(deletesFixedSeries ? {
+          resource: "fixed-series",
+          id: entry.id,
+          name: entry.name,
+          category: entry.category,
+          month: entry.month,
+          dueDay: entry.due_day,
+        } : { id: entry.id }),
       }).catch(() => null);
       if (!response?.ok) {
-        setEntries((all) => [...all, entry]);
-        setToast("O lançamento não pôde ser excluído.");
+        setEntries(previousEntries);
+        setToast("A conta não pôde ser excluída. Tente novamente.");
+      } else {
+        await loadLocalEntries(month);
       }
     }
   }
@@ -1215,16 +1277,16 @@ export default function FinanceDashboard() {
             <section className={section === "overview" ? "lower-grid overview-projection-grid" : section === "fixed" ? "lower-grid fixed-bills-grid" : "lower-grid"}>
               {section !== "overview" && <article className="card bills-card">
                 <div className="card-heading">
-                  <div><p className="eyebrow">{section === "extra" ? "CONTAS EXTRAS" : section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "extra" ? "Lançamentos extras" : section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
+                  <div><p className="eyebrow">{section === "income" ? "ENTRADAS DO MÊS" : section === "extra" ? "CONTAS EXTRAS" : section === "daily" ? "GASTOS VARIÁVEIS" : section === "installment" ? "COMPRAS PARCELADAS" : "PRÓXIMOS PAGAMENTOS"}</p><h2>{section === "income" ? "Rendas recebidas e previstas" : section === "extra" ? "Lançamentos extras" : section === "daily" ? "Dia a dia" : section === "installment" ? "Parcelamentos ativos" : "Contas do mês"}</h2></div>
                   <button className="text-button" onClick={openNewEntry}>Adicionar</button>
                 </div>
                 <div className="bill-list">
                   {selectedRows.map((entry) => (
                     <div className={`bill-row ${entry.month < month ? "overdue" : ""}`} key={entry.id}>
-                      <button className={Boolean(entry.paid) ? "check paid" : "check"} aria-label={`Marcar ${entry.name} como ${Boolean(entry.paid) ? "pendente" : "paga"}`} onClick={() => togglePaid(entry)}>
-                        {Boolean(entry.paid) ? "✓" : ""}
-                      </button>
-                      <div className="bill-icon">{entry.kind === "daily" ? "◌" : entry.kind === "installment" ? "▦" : "⌂"}</div>
+                      {entry.kind === "income"
+                        ? <div className="check paid income-check" aria-hidden="true">↙</div>
+                        : <button className={Boolean(entry.paid) ? "check paid" : "check"} aria-label={`Marcar ${entry.name} como ${Boolean(entry.paid) ? "pendente" : "paga"}`} onClick={() => togglePaid(entry)}>{Boolean(entry.paid) ? "✓" : ""}</button>}
+                      <div className="bill-icon">{entry.kind === "income" ? "↙" : entry.kind === "daily" ? "◌" : entry.kind === "installment" ? "▦" : "⌂"}</div>
                       <div className="bill-name">
                         <strong>{entry.name}</strong>
                         <span>
@@ -1236,7 +1298,7 @@ export default function FinanceDashboard() {
                           <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
                         </div>
                       </div>
-                      <div className="bill-value"><strong>{money.format(entry.amount)}</strong><span className={Boolean(entry.paid) ? "status paid-status" : "status"}>{Boolean(entry.paid) ? "Pago" : "Pendente"}</span></div>
+                      <div className="bill-value"><strong>{money.format(entry.amount)}</strong><span className={Boolean(entry.paid) ? "status paid-status" : "status"}>{entry.kind === "income" ? Boolean(entry.paid) ? "Recebida" : "Prevista" : Boolean(entry.paid) ? "Pago" : "Pendente"}</span></div>
                     </div>
                   ))}
                   {!selectedRows.length && <div className="empty-state">Nenhum lançamento para este período.</div>}
@@ -1257,6 +1319,14 @@ export default function FinanceDashboard() {
                 <div className="projection-note"><span>●</span><p><strong>{projectionPeak.fullLabel} pede atenção.</strong><br />É o maior gasto projetado{peakDifference > 0 ? `, ${peakDifference}% acima da média anual` : " para o período"}.</p></div>
               </article>}
             </section>
+
+            {section === "income" && <SettingsView
+              templates={incomeTemplates}
+              monthLabel={monthLabel}
+              onSave={saveIncomeTemplate}
+              onDelete={deleteIncomeTemplate}
+              onLaunch={launchIncomeTemplate}
+            />}
           </>
         )}
       </section>
@@ -1274,7 +1344,7 @@ export default function FinanceDashboard() {
             }}
           >
             <span aria-hidden="true">{icon}</span>
-            <small>{id === "overview" ? "Início" : id === "fixed" ? "Contas" : id === "extra" ? "Extras" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : id === "investments" ? "Investir" : "Ajustes"}</small>
+            <small>{id === "overview" ? "Início" : id === "income" ? "Entradas" : id === "fixed" ? "Contas" : id === "extra" ? "Extras" : id === "daily" ? "Dia a dia" : id === "installment" ? "Parcelas" : id === "investments" ? "Investir" : "Ajustes"}</small>
           </button>
         ))}
       </nav>

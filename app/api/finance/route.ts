@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 
 type EntryPayload = {
   id?: number;
-  resource?: "income-template";
+  resource?: "income-template" | "fixed-series";
   kind?: string;
   name?: string;
   category?: string;
@@ -254,6 +254,26 @@ export async function DELETE(request: Request) {
     if (!body.id) return Response.json({ error: "Lançamento inválido." }, { status: 400 });
     if (body.resource === "income-template") {
       await env.DB.prepare("DELETE FROM income_templates WHERE id = ?").bind(body.id).run();
+      return Response.json({ ok: true });
+    }
+    if (body.resource === "fixed-series") {
+      if (!body.name?.trim() || !body.category?.trim() || !body.month) {
+        return Response.json({ error: "Conta fixa inválida." }, { status: 400 });
+      }
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE finance_entries SET recurring = 0
+          WHERE kind = 'fixed' AND recurring = 1 AND month < ?
+            AND lower(trim(name)) = lower(trim(?))
+            AND lower(trim(category)) = lower(trim(?))
+            AND coalesce(due_day, 0) = ?`)
+          .bind(body.month, body.name, body.category, body.dueDay ?? 0),
+        env.DB.prepare(`DELETE FROM finance_entries
+          WHERE kind = 'fixed' AND month >= ?
+            AND lower(trim(name)) = lower(trim(?))
+            AND lower(trim(category)) = lower(trim(?))
+            AND coalesce(due_day, 0) = ?`)
+          .bind(body.month, body.name, body.category, body.dueDay ?? 0),
+      ]);
       return Response.json({ ok: true });
     }
     await env.DB.prepare("DELETE FROM finance_entries WHERE id = ?")
