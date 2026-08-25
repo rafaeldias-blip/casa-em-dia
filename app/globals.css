@@ -123,8 +123,8 @@ h2 { font-size:21px; }
 .status { margin-top:4px; color:var(--coral); font-size:8px; font-weight:700; }
 .status.paid-status { color:var(--green); }
 .empty-state { padding:40px; color:var(--muted); text-align:center; font-size:12px; }
-.bar-chart { height:205px; display:flex; align-items:flex-end; justify-content:space-around; gap:8px; padding:32px 5px 0; border-bottom:1px solid var(--line); }
-.bar-item { flex:1; text-align:center; }
+.bar-chart { height:205px; display:flex; align-items:flex-end; justify-content:space-around; gap:8px; padding:32px 5px 0; border-bottom:1px solid var(--line); overflow-x:auto; overflow-y:hidden; }
+.bar-item { flex:1 0 34px; text-align:center; }
 .bar-item>span { display:block; margin-bottom:6px; color:var(--muted); font-size:7px; }
 .bar { width:72%; max-width:31px; margin:0 auto; border-radius:4px 4px 0 0; background:#8ba49d; }
 .bar.peak { background:var(--coral); }

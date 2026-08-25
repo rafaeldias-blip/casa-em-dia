@@ -459,11 +459,66 @@ export default function FinanceDashboard() {
   const investmentEntries = entries.filter((entry) => entry.kind === "investment");
   const monthIndex = Number(month.slice(5)) - 1;
   const monthLabel = `${monthNames[monthIndex]} ${month.slice(0, 4)}`;
-  const projection = [
-    { label: "Ago", value: 3560 }, { label: "Set", value: 3720 },
-    { label: "Out", value: 3980 }, { label: "Nov", value: 4140 },
-    { label: "Dez", value: 4650 }, { label: "Jan", value: 3870 },
-  ];
+  const projection = useMemo(() => {
+    const variableMonths = [...new Set(entries
+      .filter((entry) => ["daily", "investment"].includes(entry.kind) && entry.month <= month)
+      .map((entry) => entry.month))]
+      .sort()
+      .slice(-6);
+    const variableAverage = variableMonths.length
+      ? variableMonths.reduce((sum, historyMonth) => sum + entries
+        .filter((entry) => ["daily", "investment"].includes(entry.kind) && entry.month === historyMonth)
+        .reduce((monthSum, entry) => monthSum + entry.amount, 0), 0) / variableMonths.length
+      : 0;
+
+    return Array.from({ length: 12 }, (_, index) => {
+      const targetMonth = addMonths(month, index);
+      const recurringByBill = new Map<string, Entry>();
+      entries
+        .filter((entry) => entry.kind === "fixed" && Boolean(entry.recurring) && entry.month <= targetMonth)
+        .sort((a, b) => a.month.localeCompare(b.month))
+        .forEach((entry) => {
+          const key = `${entry.name.trim().toLocaleLowerCase("pt-BR")}|${entry.category.trim().toLocaleLowerCase("pt-BR")}|${entry.due_day ?? 0}`;
+          recurringByBill.set(key, entry);
+        });
+      const recurringFixed = [...recurringByBill.values()].reduce((sum, entry) => sum + entry.amount, 0);
+      const oneOffFixed = entries
+        .filter((entry) => entry.kind === "fixed" && !Boolean(entry.recurring) && entry.month === targetMonth)
+        .reduce((sum, entry) => sum + entry.amount, 0);
+      const installments = entries
+        .filter((entry) => {
+          if (entry.kind !== "installment" || !entry.installment_current || !entry.installment_total) return false;
+          const start = Number(entry.month.slice(0, 4)) * 12 + Number(entry.month.slice(5));
+          const target = Number(targetMonth.slice(0, 4)) * 12 + Number(targetMonth.slice(5));
+          const offset = target - start;
+          return offset >= 0 && entry.installment_current + offset <= entry.installment_total;
+        })
+        .reduce((sum, entry) => sum + entry.amount, 0);
+      const recordedVariable = entries
+        .filter((entry) => ["daily", "investment"].includes(entry.kind) && entry.month === targetMonth)
+        .reduce((sum, entry) => sum + entry.amount, 0);
+      const variable = index === 0 || recordedVariable > 0 ? recordedVariable : variableAverage;
+      const overdue = index === 0
+        ? entries
+          .filter((entry) => entry.month < month && !Boolean(entry.paid) && ["fixed", "daily", "installment", "investment"].includes(entry.kind))
+          .reduce((sum, entry) => sum + entry.amount, 0)
+        : 0;
+      const dateIndex = Number(targetMonth.slice(5)) - 1;
+
+      return {
+        month: targetMonth,
+        label: monthNames[dateIndex].slice(0, 3),
+        fullLabel: `${monthNames[dateIndex]} ${targetMonth.slice(0, 4)}`,
+        value: recurringFixed + oneOffFixed + installments + variable + overdue,
+      };
+    });
+  }, [entries, month]);
+  const projectionAverage = projection.reduce((sum, item) => sum + item.value, 0) / projection.length;
+  const projectionPeak = projection.reduce((peak, item) => item.value > peak.value ? item : peak, projection[0]);
+  const projectionMax = Math.max(...projection.map((item) => item.value), 1);
+  const peakDifference = projectionAverage > 0
+    ? Math.max(0, Math.round(((projectionPeak.value / projectionAverage) - 1) * 100))
+    : 0;
 
   async function togglePaid(entry: Entry) {
     const nextPaid = !Boolean(entry.paid);
@@ -1189,17 +1244,17 @@ export default function FinanceDashboard() {
               </article>}
 
               {section !== "fixed" && <article className="card projection-card">
-                <div className="card-heading"><div><p className="eyebrow">PROJEÇÃO</p><h2>Próximos 6 meses</h2></div><span className="projection-total">média {money.format(3987)}</span></div>
+                <div className="card-heading"><div><p className="eyebrow">PROJEÇÃO</p><h2>Próximos 12 meses</h2></div><span className="projection-total">média {money.format(projectionAverage)}</span></div>
                 <div className="bar-chart">
-                  {projection.map((item, index) => (
-                    <div className="bar-item" key={item.label}>
+                  {projection.map((item) => (
+                    <div className="bar-item" key={item.month}>
                       <span>{money.format(item.value).replace(",00", "").replace("R$", "")}</span>
-                      <div className={index === 4 ? "bar peak" : "bar"} style={{ height: `${(item.value / 5000) * 150}px` }} />
+                      <div className={item.month === projectionPeak.month ? "bar peak" : "bar"} style={{ height: `${Math.max(item.value > 0 ? 8 : 0, (item.value / projectionMax) * 150)}px` }} />
                       <small>{item.label}</small>
                     </div>
                   ))}
                 </div>
-                <div className="projection-note"><span>●</span><p><strong>Dezembro pede atenção.</strong><br />Parcelas e despesas sazonais elevam os gastos em 13%.</p></div>
+                <div className="projection-note"><span>●</span><p><strong>{projectionPeak.fullLabel} pede atenção.</strong><br />É o maior gasto projetado{peakDifference > 0 ? `, ${peakDifference}% acima da média anual` : " para o período"}.</p></div>
               </article>}
             </section>
           </>
