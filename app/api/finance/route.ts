@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 
 type EntryPayload = {
   id?: number;
-  resource?: "income-template" | "fixed-series";
+  resource?: "income-template" | "fixed-series" | "fixed-series-stop";
   kind?: string;
   name?: string;
   category?: string;
@@ -216,6 +216,19 @@ export async function PATCH(request: Request) {
       await env.DB.prepare(
         "UPDATE income_templates SET name = ?, category = ?, amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
       ).bind(body.name.trim(), body.category?.trim() || "Renda", Number(body.amount), body.id).run();
+      return Response.json({ ok: true });
+    }
+    if (body.resource === "fixed-series-stop") {
+      if (!body.name?.trim() || !body.category?.trim()) {
+        return Response.json({ error: "Conta fixa inválida." }, { status: 400 });
+      }
+      await env.DB.prepare(`UPDATE finance_entries SET recurring = 0
+        WHERE kind = 'fixed'
+          AND lower(trim(name)) = lower(trim(?))
+          AND lower(trim(category)) = lower(trim(?))
+          AND coalesce(due_day, 0) = ?`)
+        .bind(body.name, body.category, body.dueDay ?? 0)
+        .run();
       return Response.json({ ok: true });
     }
     if (body.name !== undefined) {

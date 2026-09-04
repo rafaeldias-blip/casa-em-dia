@@ -621,7 +621,7 @@ export default function FinanceDashboard() {
           month,
           dueDay: payload.dueDay,
           paid: false,
-          recurring: true,
+          recurring: payload.recurring,
           installmentCurrent: null,
           installmentTotal: null,
         }
@@ -640,6 +640,13 @@ export default function FinanceDashboard() {
 
     if (editingEntry) {
       const previous = editingEntry;
+      const stopsFixedSeries = previous.kind === "fixed"
+        && Boolean(previous.recurring)
+        && payload.kind === "fixed"
+        && !payload.recurring;
+      const fixedSeriesIds = stopsFixedSeries
+        ? entries.filter((item) => isSameFixedSeries(item, previous)).map((item) => item.id)
+        : [];
       const updated: Entry = {
         ...editingEntry,
         kind: payload.kind as Entry["kind"],
@@ -653,7 +660,10 @@ export default function FinanceDashboard() {
         installment_current: payload.installmentCurrent,
         installment_total: payload.installmentTotal,
       };
-      setEntries((all) => all.map((item) => item.id === editingEntry.id ? updated : item));
+      setEntries((all) => all.map((item) => {
+        if (item.id === editingEntry.id) return updated;
+        return stopsFixedSeries && isSameFixedSeries(item, previous) ? { ...item, recurring: false } : item;
+      }));
       closeEntryModal();
       setToast(currentMonthPayload ? "Conta anterior e valor do mês atual salvos." : "Lançamento atualizado.");
       setTimeout(() => setToast(""), 2600);
@@ -676,9 +686,21 @@ export default function FinanceDashboard() {
           .eq("id", editingEntry.id)
           .eq("family_id", familyId);
         if (error) {
-          setEntries((all) => all.map((item) => item.id === previous.id ? previous : item));
+          setEntries(entries);
           setToast("A edição não pôde ser salva.");
           return;
+        }
+        if (fixedSeriesIds.length) {
+          const { error: stopSeriesError } = await supabase
+            .from("couto_dias_finance_entries")
+            .update({ recurring: false })
+            .eq("family_id", familyId)
+            .in("id", fixedSeriesIds);
+          if (stopSeriesError) {
+            setEntries(entries);
+            setToast("A conta foi editada, mas não foi possível encerrar a repetição.");
+            return;
+          }
         }
         if (currentMonthPayload) {
           const { error: currentMonthError } = await supabase.from("couto_dias_finance_entries").insert({
@@ -707,9 +729,27 @@ export default function FinanceDashboard() {
           body: JSON.stringify({ id: editingEntry.id, ...payload }),
         }).catch(() => null);
         if (!response?.ok) {
-          setEntries((all) => all.map((item) => item.id === previous.id ? previous : item));
+          setEntries(entries);
           setToast("A edição não pôde ser salva.");
           return;
+        }
+        if (fixedSeriesIds.length) {
+          const stopSeriesResponse = await fetch("/api/finance", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              resource: "fixed-series-stop",
+              id: editingEntry.id,
+              name: previous.name,
+              category: previous.category,
+              dueDay: previous.due_day,
+            }),
+          }).catch(() => null);
+          if (!stopSeriesResponse?.ok) {
+            setEntries(entries);
+            setToast("A conta foi editada, mas não foi possível encerrar a repetição.");
+            return;
+          }
         }
         if (currentMonthPayload) {
           const currentMonthResponse = await fetch("/api/finance", {
@@ -767,56 +807,78 @@ export default function FinanceDashboard() {
     }
   }
 
+  async function stopFixedSeries(entry: Entry) {
+    if (entry.kind !== "fixed" || !Boolean(entry.recurring)) return;
+    if (!window.confirm(`Tirar "${entry.name}" das contas fixas? Ela continuará registrada, mas não será criada nos próximos meses.`)) return;
+
+    const previousEntries = entries;
+    const seriesEntries = entries.filter((item) => isSameFixedSeries(item, entry));
+    const seriesIds = seriesEntries.map((item) => item.id);
+    setEntries((all) => all.map((item) => isSameFixedSeries(item, entry) ? { ...item, recurring: false } : item));
+    setToast("Conta removida das contas fixas. Agora você pode excluí-la normalmente.");
+    setTimeout(() => setToast(""), 3200);
+
+    if (supabase && session && familyId) {
+      const { data: updated, error } = await supabase
+        .from("couto_dias_finance_entries")
+        .update({ recurring: false })
+        .eq("family_id", familyId)
+        .in("id", seriesIds)
+        .select("id");
+      if (error || (updated?.length ?? 0) !== seriesIds.length) {
+        setEntries(previousEntries);
+        setToast("Não foi possível remover a repetição desta conta.");
+      } else {
+        await loadSupabaseEntries(month);
+      }
+      return;
+    }
+
+    const response = await fetch("/api/finance", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        resource: "fixed-series-stop",
+        id: entry.id,
+        name: entry.name,
+        category: entry.category,
+        dueDay: entry.due_day,
+      }),
+    }).catch(() => null);
+    if (!response?.ok) {
+      setEntries(previousEntries);
+      setToast("Não foi possível remover a repetição desta conta.");
+    } else {
+      await loadLocalEntries(month);
+    }
+  }
+
   async function deleteEntry(entry: Entry) {
-    const deletesFixedSeries = entry.kind === "fixed" && Boolean(entry.recurring);
-    const confirmation = deletesFixedSeries
-      ? `Excluir a conta fixa "${entry.name}" deste mês e dos próximos? O histórico anterior será mantido.`
-      : `Excluir "${entry.name}"? Esta ação não pode ser desfeita.`;
+    if (entry.kind === "fixed" && Boolean(entry.recurring)) {
+      setToast("Primeiro use “Tirar de fixa” para impedir que esta conta volte no próximo mês.");
+      setTimeout(() => setToast(""), 3400);
+      return;
+    }
+    const confirmation = `Excluir "${entry.name}"? Esta ação não pode ser desfeita.`;
     if (!window.confirm(confirmation)) return;
 
     const previousEntries = entries;
-    const seriesEntries = deletesFixedSeries
-      ? entries.filter((item) => isSameFixedSeries(item, entry))
-      : [entry];
-    const entriesToRemove = deletesFixedSeries
-      ? seriesEntries.filter((item) => item.month >= entry.month)
-      : [entry];
-    const removedIds = new Set(entriesToRemove.map((item) => item.id));
+    const entriesToRemove = [entry];
+    const removedIds = new Set([entry.id]);
     setEntries((all) => all.filter((item) => !removedIds.has(item.id)));
-    setToast(deletesFixedSeries ? "Conta fixa encerrada a partir deste mês." : "Lançamento excluído.");
+    setToast("Lançamento excluído.");
     setTimeout(() => setToast(""), 2600);
 
     if (supabase && session && familyId) {
-      let failed = false;
-      const historicalIds = deletesFixedSeries
-        ? seriesEntries.filter((item) => item.month < entry.month && Boolean(item.recurring)).map((item) => item.id)
-        : [];
-      if (historicalIds.length) {
-        const { error } = await supabase
-          .from("couto_dias_finance_entries")
-          .update({ recurring: false })
-          .eq("family_id", familyId)
-          .in("id", historicalIds);
-        failed = Boolean(error);
-      }
-      if (!failed) {
-        const targetIds = entriesToRemove.map((item) => item.id);
-        const { data: deleted, error } = await supabase
-          .from("couto_dias_finance_entries")
-          .delete()
-          .eq("family_id", familyId)
-          .in("id", targetIds)
-          .select("id");
-        failed = Boolean(error) || (deleted?.length ?? 0) !== targetIds.length;
-      }
+      const targetIds = entriesToRemove.map((item) => item.id);
+      const { data: deleted, error } = await supabase
+        .from("couto_dias_finance_entries")
+        .delete()
+        .eq("family_id", familyId)
+        .in("id", targetIds)
+        .select("id");
+      const failed = Boolean(error) || (deleted?.length ?? 0) !== targetIds.length;
       if (failed) {
-        if (historicalIds.length) {
-          await supabase
-            .from("couto_dias_finance_entries")
-            .update({ recurring: true })
-            .eq("family_id", familyId)
-            .in("id", historicalIds);
-        }
         setEntries(previousEntries);
         setToast("A conta não pôde ser excluída. Tente novamente.");
       } else {
@@ -826,14 +888,7 @@ export default function FinanceDashboard() {
       const response = await fetch("/api/finance", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(deletesFixedSeries ? {
-          resource: "fixed-series",
-          id: entry.id,
-          name: entry.name,
-          category: entry.category,
-          month: entry.month,
-          dueDay: entry.due_day,
-        } : { id: entry.id }),
+        body: JSON.stringify({ id: entry.id }),
       }).catch(() => null);
       if (!response?.ok) {
         setEntries(previousEntries);
@@ -1300,6 +1355,7 @@ export default function FinanceDashboard() {
                         </span>
                         <div className="bill-actions">
                           <button onClick={() => openEditEntry(entry)}>Editar</button>
+                          {entry.kind === "fixed" && Boolean(entry.recurring) && <button onClick={() => void stopFixedSeries(entry)}>Tirar de fixa</button>}
                           <button className="delete-action" onClick={() => void deleteEntry(entry)}>Excluir</button>
                         </div>
                       </div>
