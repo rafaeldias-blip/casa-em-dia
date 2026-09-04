@@ -435,13 +435,20 @@ export default function FinanceDashboard() {
   }, [entries, month]);
 
   const totals = useMemo(() => {
-    const income = active.filter((entry) => entry.kind === "income").reduce((sum, entry) => sum + entry.amount, 0);
+    const registeredIncome = active.filter((entry) => entry.kind === "income").reduce((sum, entry) => sum + entry.amount, 0);
+    const launchedFixedSources = new Set(entries
+      .filter((entry) => entry.kind === "income" && entry.month === month)
+      .map((entry) => `${entry.name.trim().toLocaleLowerCase("pt-BR")}|${entry.category.trim().toLocaleLowerCase("pt-BR")}`));
+    const plannedFixedIncome = incomeTemplates
+      .filter((template) => !launchedFixedSources.has(`${template.name.trim().toLocaleLowerCase("pt-BR")}|${template.category.trim().toLocaleLowerCase("pt-BR")}`))
+      .reduce((sum, template) => sum + template.amount, 0);
+    const income = registeredIncome + plannedFixedIncome;
     const fixed = active.filter((entry) => entry.kind === "fixed" || entry.kind === "installment").reduce((sum, entry) => sum + entry.amount, 0);
     const daily = active.filter((entry) => entry.kind === "daily").reduce((sum, entry) => sum + entry.amount, 0);
     const investments = active.filter((entry) => entry.kind === "investment").reduce((sum, entry) => sum + entry.amount, 0);
     const pending = active.filter((entry) => !Boolean(entry.paid) && entry.kind !== "income").reduce((sum, entry) => sum + entry.amount, 0);
-    return { income, fixed, daily, investments, pending, balance: income - fixed - daily - investments };
-  }, [active]);
+    return { income, plannedFixedIncome, fixed, daily, investments, pending, balance: income - fixed - daily - investments };
+  }, [active, entries, incomeTemplates, month]);
 
   const categoryOptions = useMemo(
     () => Array.from(new Set([
@@ -1303,7 +1310,7 @@ export default function FinanceDashboard() {
         ) : (
           <>
             <section className={section === "overview" ? "summary-grid overview-summary-grid" : "summary-grid"} aria-label="Resumo financeiro">
-              <SummaryCard label="Entradas" value={totals.income} note="renda prevista" tone="green" symbol="↙" />
+              <SummaryCard label="Entradas" value={totals.income} note={totals.plannedFixedIncome ? `inclui ${money.format(totals.plannedFixedIncome)} de entradas fixas` : "renda prevista"} tone="green" symbol="↙" />
               <SummaryCard label="Gastos do mês" value={totals.fixed + totals.daily} note={`${Math.round(((totals.fixed + totals.daily) / Math.max(totals.income, 1)) * 100)}% da renda`} tone="blue" symbol="↗" />
               <SummaryCard label="Contas pendentes" value={totals.pending} note={`${active.filter((entry) => !Boolean(entry.paid) && entry.kind !== "income").length} pagamentos`} tone="red" symbol="!" />
               <SummaryCard label="Saldo projetado" value={totals.balance} note="ao fim do mês" tone="cream" symbol="≈" />
@@ -1669,7 +1676,7 @@ function SettingsView({
       <div>
         <p className="eyebrow">ENTRADAS FIXAS</p>
         <h2>Cadastre salário e outras rendas recorrentes</h2>
-        <p>Essas fontes ficam salvas para lançar todo mês. Para uma entrada única, use “Novo lançamento”.</p>
+        <p>Essas fontes entram automaticamente no total previsto do painel. Para confirmar o recebimento no mês ou registrar uma entrada única, use os lançamentos.</p>
       </div>
       <span className="settings-icon" aria-hidden="true">↙</span>
     </article>
@@ -1696,7 +1703,7 @@ function SettingsView({
           <div><p className="eyebrow">FONTES FIXAS CADASTRADAS</p><h2>Entradas da família</h2></div>
           <span className="portfolio-count">{templates.length} {templates.length === 1 ? "entrada" : "entradas"}</span>
         </div>
-        <p className="portfolio-intro">“Lançar em {monthLabel}” cria uma entrada paga somente no mês atual, sem alterar o valor padrão.</p>
+        <p className="portfolio-intro">“Lançar em {monthLabel}” confirma o recebimento no mês atual, sem somar duas vezes ao total previsto.</p>
         <div className="income-source-list">
           {templates.map((template) => (
             <div className="income-source-row" key={template.id}>
