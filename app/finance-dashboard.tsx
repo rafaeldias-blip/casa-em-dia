@@ -428,7 +428,9 @@ export default function FinanceDashboard() {
 
   const active = useMemo(() => {
     const current = entries.filter((entry) => entry.month === month);
-    const overdue = entries.filter((entry) => entry.month < month && !Boolean(entry.paid) && entry.kind !== "reserve");
+    const overdue = entries.filter((entry) => entry.month < month
+      && !Boolean(entry.paid)
+      && ["fixed", "installment"].includes(entry.kind));
     return [...current, ...overdue];
   }, [entries, month]);
 
@@ -603,7 +605,8 @@ export default function FinanceDashboard() {
       category: String(form.get("category")),
       amount: Number(String(form.get("amount")).replace(",", ".")),
       month: String(form.get("entryMonth") || month),
-      dueDay: Number(form.get("dueDay")) || null, recurring: form.get("recurring") === "on",
+      dueDay: Number(form.get("dueDay")) || null,
+      recurring: form.get("kind") === "income" ? false : form.get("recurring") === "on",
       paid: ["reserve", "investment"].includes(String(form.get("kind"))) || form.get("paid") === "on",
       installmentCurrent: Number(form.get("installmentCurrent")) || null,
       installmentTotal: Number(form.get("installmentTotal")) || null,
@@ -1290,8 +1293,10 @@ export default function FinanceDashboard() {
                       <div className="bill-name">
                         <strong>{entry.name}</strong>
                         <span>
-                          {entry.month < month ? <em>Atrasada • acumulada</em> : entry.kind === "installment" ? `Parcela ${entry.installment_current} de ${entry.installment_total}` : entry.due_day ? `Vence dia ${entry.due_day}` : entry.category}
-                          {Boolean(entry.recurring) && <small> conta fixa</small>}
+                          {entry.kind === "income"
+                            ? Boolean(entry.recurring) ? "Entrada fixa" : "Entrada deste mês"
+                            : entry.month < month ? <em>Atrasada • acumulada</em> : entry.kind === "installment" ? `Parcela ${entry.installment_current} de ${entry.installment_total}` : entry.due_day ? `Vence dia ${entry.due_day}` : entry.category}
+                          {Boolean(entry.recurring) && entry.kind !== "income" && <small> conta fixa</small>}
                         </span>
                         <div className="bill-actions">
                           <button onClick={() => openEditEntry(entry)}>Editar</button>
@@ -1361,7 +1366,7 @@ export default function FinanceDashboard() {
               <div className="form-row"><label>Mês<input name="entryMonth" type="month" defaultValue={editingEntry?.month ?? month} required /></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" defaultValue={editingEntry?.due_day ?? ""} placeholder="10" /></label></div>
               <label>Parcela atual / total<div className="installment-fields"><input name="installmentCurrent" type="number" min="1" defaultValue={editingEntry?.installment_current ?? ""} placeholder="1" /><span>/</span><input name="installmentTotal" type="number" min="1" defaultValue={editingEntry?.installment_total ?? ""} placeholder="12" /></div></label>
               {!["reserve", "investment"].includes(formKind) && <label className="toggle-label"><input type="checkbox" name="paid" defaultChecked={Boolean(editingEntry?.paid)} />Pagamento realizado</label>}
-              <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Marcar como conta fixa mensal</label>
+              {formKind !== "income" && <label className="toggle-label"><input type="checkbox" name="recurring" defaultChecked={Boolean(editingEntry?.recurring)} />Marcar como conta fixa mensal</label>}
               <div className="modal-actions"><button type="button" className="secondary-button" onClick={closeEntryModal}>Cancelar</button><button type="submit" className="primary-button">{editingEntry ? "Salvar alterações" : "Salvar lançamento"}</button></div>
             </form>
           </div>
@@ -1606,16 +1611,16 @@ function SettingsView({
   return <section className="settings-view">
     <article className="card settings-intro-card">
       <div>
-        <p className="eyebrow">ENTRADAS PRINCIPAIS</p>
-        <h2>Cadastre salário e outras rendas frequentes</h2>
-        <p>Deixe as fontes principais salvas e lance cada uma no mês escolhido com um toque.</p>
+        <p className="eyebrow">ENTRADAS FIXAS</p>
+        <h2>Cadastre salário e outras rendas recorrentes</h2>
+        <p>Essas fontes ficam salvas para lançar todo mês. Para uma entrada única, use “Novo lançamento”.</p>
       </div>
       <span className="settings-icon" aria-hidden="true">↙</span>
     </article>
 
     <div className="settings-grid">
       <article className="card income-template-form-card">
-        <p className="eyebrow">{editing ? "EDITAR ENTRADA" : "NOVA ENTRADA PRINCIPAL"}</p>
+        <p className="eyebrow">{editing ? "EDITAR ENTRADA FIXA" : "NOVA ENTRADA FIXA"}</p>
         <h2>{editing ? "Atualizar renda" : "Adicionar renda"}</h2>
         <form key={editing ? String(editing.id) : "new-income-template"} onSubmit={(event) => void submitTemplate(event)}>
           <label>Nome da entrada<input name="name" defaultValue={editing?.name ?? ""} placeholder="Ex.: Salário" required maxLength={120} /></label>
@@ -1632,10 +1637,10 @@ function SettingsView({
 
       <article className="card income-sources-card">
         <div className="card-heading">
-          <div><p className="eyebrow">FONTES CADASTRADAS</p><h2>Entradas da família</h2></div>
+          <div><p className="eyebrow">FONTES FIXAS CADASTRADAS</p><h2>Entradas da família</h2></div>
           <span className="portfolio-count">{templates.length} {templates.length === 1 ? "entrada" : "entradas"}</span>
         </div>
-        <p className="portfolio-intro">“Lançar em {monthLabel}” cria uma entrada paga no mês atual sem alterar o valor padrão.</p>
+        <p className="portfolio-intro">“Lançar em {monthLabel}” cria uma entrada paga somente no mês atual, sem alterar o valor padrão.</p>
         <div className="income-source-list">
           {templates.map((template) => (
             <div className="income-source-row" key={template.id}>
